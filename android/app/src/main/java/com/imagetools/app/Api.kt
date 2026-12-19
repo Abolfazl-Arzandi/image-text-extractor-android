@@ -159,7 +159,7 @@ val JEV_MODELS = listOf("jev-1.13-free", "jev-1.16", "jev-1.14", "jev-1.13")
 
 private fun normalizeOcModel(item: JSONObject): OcModel {
     val api = item.optJSONObject("api") ?: JSONObject()
-    val protocol = api.keys().nextOrNull() ?: "chat-completions"
+    val protocol = api.keys().asSequence().firstOrNull() ?: "chat-completions"
     val baseUrl = api.optJSONObject(protocol)?.optString("base_url")?.ifBlank { OC_OPENAI_BASE }
         ?: OC_OPENAI_BASE
     val inputs = item.optJSONObject("modalities")?.optJSONArray("input") ?: JSONArray()
@@ -470,12 +470,12 @@ suspend fun cfGenerateImage(
     negative: String?, width: Int, height: Int, steps: Int, guidance: Double, seed: Int?,
 ): ByteArray = withContext(Dispatchers.IO) {
     val info = CF_IMAGE_INFO[model]
-    val stepsParam = info?.get("stepsParam") ?: "num_steps"
+    val stepsParam = info?.stepsParam ?: "num_steps"
     val payload = JSONObject().put("prompt", prompt).put(stepsParam, steps)
-    if (info?.get("supportsSize") == true) payload.put("width", width).put("height", height)
-    if (info?.get("supportsGuidance") == true) payload.put("guidance", guidance)
-    if (!negative.isNullOrBlank() && info?.get("supportsNegative") == true) payload.put("negative_prompt", negative)
-    if (seed != null && info?.get("supportsSeed") == true) payload.put("seed", seed)
+    if (info?.supportsSize == true) payload.put("width", width).put("height", height)
+    if (info?.supportsGuidance == true) payload.put("guidance", guidance)
+    if (!negative.isNullOrBlank() && info?.supportsNegative == true) payload.put("negative_prompt", negative)
+    if (seed != null && info?.supportsSeed == true) payload.put("seed", seed)
     val url = cfRunUrl(account, model)
     fun parseBytes(resp: okhttp3.Response): ByteArray? {
         val bytes = resp.body?.bytes() ?: return null
@@ -588,8 +588,9 @@ suspend fun cfTool(
 
 fun resolveOcChatRoute(info: OcModel?): Pair<String, String> {
     val protocol = info?.protocol ?: "chat-completions"
+    val base = info?.baseUrl?.ifBlank { OC_OPENAI_BASE } ?: OC_OPENAI_BASE
     return if (protocol == "responses") {
-        "responses" to (info.baseUrl.ifBlank { OC_OPENAI_BASE }).trimEnd('/')
+        "responses" to base.trimEnd('/')
     } else {
         // messages / generate-content models are also served (translated)
         // through Chat Completions, which keeps one code path for chat.
