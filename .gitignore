@@ -1,0 +1,21 @@
+# Secrets — never commit API keys (desktop app config files)
+config.json
+cloudflare_config.json
+opencode_config.json
+settings.json
+app.log
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Android / Gradle build outputs
+android/**/build/
+android/.gradle/
+android/local.properties
+*.apk
+*.aab
+
+# OS noise
+.DS_Store
+Thumbs.db
