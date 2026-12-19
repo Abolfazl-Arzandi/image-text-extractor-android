@@ -2,7 +2,48 @@
 
 All notable changes to **Image Tools for Android**.
 
-## [1.1] — 2026-12-19
+## [1.2] - 2026-12-20
+
+### Added
+
+- **In-app updater** - **Settings → Check for update** queries the GitHub
+  Releases API, compares the latest tag with the installed version and, when a
+  newer version exists, downloads `ImageTools-Android.apk` automatically with
+  live progress. The downloaded file is validated (size + ZIP/APK header) and
+  handed to the Android package installer through `FileProvider`, updating the
+  app **in place** while keeping all settings and API keys.
+- **Install-permission flow** - on the first in-app update, the app opens the
+  *Install unknown apps* permission screen for Image Tools, remembers the
+  result when you return, and then shows **Install vX.Y update**. Uses
+  `REQUEST_INSTALL_PACKAGES` and a non-exported `FileProvider`
+  (`cacheDir/updates`).
+- **Update logging** - check, version comparison, release metadata, normalized
+  asset URL, download progress, installer launch and full errors are all
+  written to **Settings → Logs** and the status line.
+- **License** - the project is now licensed under the **MIT License**
+  (`LICENSE`), reflected in the README.
+
+### Changed
+
+- **Stable release signing** - CI (`android.yml` and `release.yml`) now builds
+  `assembleRelease` signed with one persistent keystore stored in GitHub
+  Actions secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) and verifies the APK with
+  `apksigner`. Every new version installs over the previous one without
+  uninstalling.
+- **Automatic versionCode** - derived from `appVersionName` (`1.2` → `10200`)
+  in `android/app/build.gradle.kts`; `APP_VERSION` now comes from
+  `BuildConfig.VERSION_NAME` so the version lives in one place.
+- **Gradle builds** can use a local, git-ignored `signing/` keystore config as
+  a fallback for development.
+
+### Notes
+
+- Builds released before v1.2 were signed with a different throwaway debug key
+  on every CI run, so moving to v1.2 needs **one final uninstall + reinstall**.
+  Every update after that installs in place.
+
+## [1.1] - 2026-12-19
 
 ### Added
 

@@ -5,6 +5,13 @@ opencode_config.json
 settings.json
 app.log
 
+# Signing material - keystore and passwords stay local / in GitHub Secrets
+signing/
+*.jks
+*.keystore
+keystore.properties
+android/keystore.jks
+
 # Desktop app files (kept local; this repository ships the Android app)
 app.py
 requirements.txt

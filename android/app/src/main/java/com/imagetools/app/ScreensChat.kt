@@ -40,6 +40,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.IOException
 
 fun copyToClipboard(context: Context, text: String, label: String = "text") {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -707,7 +708,87 @@ fun SettingsScreen(prefs: Prefs) {
     var cpFetching by remember { mutableStateOf(false) }
     var diagBusy by remember { mutableStateOf(false) }
     var diagReport by remember { mutableStateOf("") }
+    var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
+    var canInstall by remember { mutableStateOf(canInstallApks(context)) }
     val listState = rememberLazyListState()
+
+    val installPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        canInstall = canInstallApks(context)
+        LogStore.log("Install unknown apps permission: " + if (canInstall) "allowed" else "not granted")
+    }
+
+    fun openInstallPermission() {
+        try {
+            installPermLauncher.launch(installPermissionIntent(context))
+        } catch (e: Exception) {
+            status = "Could not open install permission settings: ${describeError(e)}"
+            LogStore.logError("Opening install permission settings failed", e)
+        }
+    }
+
+    fun checkForUpdate() {
+        val current = updateState
+        if (current is UpdateState.Checking || current is UpdateState.Downloading) return
+        updateState = UpdateState.Checking
+        status = "Checking GitHub for the latest release."
+        scope.launch {
+            LogStore.log("Update check started: current=$APP_VERSION")
+            val release: GitHubRelease = try {
+                fetchLatestRelease()
+            } catch (e: Exception) {
+                val msg = describeError(e)
+                updateState = UpdateState.Failed(msg)
+                status = "Update check failed: $msg"
+                LogStore.logError("Update check failed", e)
+                return@launch
+            }
+            LogStore.log(
+                "Latest GitHub release: ${release.tag} (${release.name}), published ${release.publishedAt}, " +
+                    "asset=${release.apkUrl ?: "missing"} (${formatBytes(release.apkSize)}), current=$APP_VERSION"
+            )
+            if (compareVersions(release.tag, APP_VERSION) <= 0) {
+                updateState = UpdateState.UpToDate(APP_VERSION, release.tag)
+                status = "You have the latest version ($APP_VERSION)."
+                LogStore.log("No update needed: ${release.tag} is not newer than $APP_VERSION")
+                return@launch
+            }
+            if (release.apkUrl.isNullOrBlank()) {
+                val msg = "GitHub release ${release.tag} has no $UPDATE_ASSET_NAME asset yet. Try again shortly."
+                updateState = UpdateState.Failed(msg)
+                status = msg
+                LogStore.logError("Update download failed", IOException(msg))
+                return@launch
+            }
+            updateState = UpdateState.Downloading(release, 0L, release.apkSize)
+            status = "New version ${release.tag} found - downloading APK."
+            LogStore.log("New version ${release.tag} found - downloading automatically")
+            try {
+                val apk = downloadReleaseApk(context, release) { done, total ->
+                    updateState = UpdateState.Downloading(release, done, total)
+                }
+                updateState = UpdateState.Ready(release, apk)
+                LogStore.log("Update APK downloaded: ${apk.absolutePath} (${formatBytes(apk.length())})")
+                canInstall = canInstallApks(context)
+                if (canInstall) {
+                    status = "Download complete (${formatBytes(apk.length())}). Opening the system installer."
+                    if (!installApk(context, apk)) {
+                        status = "Download complete, but the installer could not be opened. Check Logs."
+                    }
+                } else {
+                    status = "Download complete. Allow \"Install unknown apps\" for Image Tools, come back and tap Install update."
+                    LogStore.log("Install permission not granted - opening the unknown-apps settings screen")
+                    openInstallPermission()
+                }
+            } catch (e: Exception) {
+                val msg = describeError(e)
+                updateState = UpdateState.Failed(msg)
+                status = "Update download failed: $msg"
+                LogStore.logError("Update download failed", e)
+            }
+        }
+    }
 
     LaunchedEffect(LogStore.lines.size) {
         if (LogStore.lines.isNotEmpty()) {
@@ -903,6 +984,47 @@ fun SettingsScreen(prefs: Prefs) {
                         Text(line, color = color, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                     }
                 }
+            }
+        }
+
+        SectionCard("Check for update") {
+            HintText("Checks GitHub for the latest release. If a newer version exists, its APK is downloaded automatically and the system installer opens to update in place (keys and settings stay). Current version: $APP_VERSION")
+            val state = updateState
+            when (state) {
+                UpdateState.Idle, UpdateState.Checking -> {}
+                is UpdateState.UpToDate -> StatusText("You have the latest version ($APP_VERSION). Latest GitHub release: ${state.latestTag}.")
+                is UpdateState.Downloading -> {
+                    val total = if (state.total > 0L) state.total else state.release.apkSize
+                    val pct = if (total > 0L) ((state.bytes * 100L) / total).coerceIn(0L, 100L) else 0L
+                    StatusText("Downloading ${state.release.tag}: ${formatBytes(state.bytes)}" + (if (total > 0L) " / ${formatBytes(total)} ($pct%)" else ""))
+                }
+                is UpdateState.Ready -> {
+                    StatusText("Downloaded ${state.release.tag} (${formatBytes(state.apk.length())}).")
+                    val notes = state.release.notes.trim()
+                    if (notes.isNotEmpty()) {
+                        Text(notes.take(2000), color = Palette.TextSecondary, fontSize = 12.sp)
+                    }
+                    if (canInstall) {
+                        PrimaryButton("Install ${state.release.tag} update") {
+                            status = if (installApk(context, state.apk)) {
+                                "System installer opened - confirm to update."
+                            } else {
+                                "Could not open the system installer. Check Logs for details."
+                            }
+                        }
+                    } else {
+                        HintText("Android requires permission to install updates from Image Tools. Allow \"Install unknown apps\", then return here.")
+                        SecondaryButton("Allow installs from this app") {
+                            openInstallPermission()
+                        }
+                    }
+                }
+                is UpdateState.Failed -> StatusText("Update failed: ${state.message}")
+            }
+            when {
+                state is UpdateState.Checking -> SecondaryButton("Checking GitHub.", enabled = false) {}
+                state is UpdateState.Downloading -> SecondaryButton("Downloading update.", enabled = false) {}
+                else -> SecondaryButton("Check for update") { checkForUpdate() }
             }
         }
 

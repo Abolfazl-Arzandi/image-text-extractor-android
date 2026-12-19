@@ -23,12 +23,32 @@ providers in every section.
   body, exception) and every failure is logged in full to Settings → Logs and
   `app.log`; the latest error is also shown in a banner on every tab.
   Cleartext HTTP is enabled for local/LAN custom endpoints.
+- **Check for update**: Settings → Check for update asks the GitHub Releases
+  API for the latest release, compares it with the installed version and, if a
+  newer version exists, downloads `ImageTools-Android.apk` automatically with
+  progress, then launches the system installer (via `FileProvider`). Updates
+  install in place and keep all keys and settings.
+- **Stable signing**: all APKs from v1.2 onward are signed with the same
+  persistent release key (stored in GitHub Actions secrets), and `versionCode`
+  is derived automatically from the version name (`1.2` → `10200`).
+- **License**: MIT — see [`../LICENSE`](../LICENSE).
 
 ## Build
 
+`appVersionName` in `app/build.gradle.kts` is the single source of truth for
+the version (`versionName` and `APP_VERSION` via `BuildConfig`).
+
 The APK is built by GitHub Actions (`.github/workflows/android.yml`):
 push to `main` (or run the workflow manually) and download the
-`image-tools-android-debug` artifact.
+`image-tools-android-apk` artifact. The build decodes the signing keystore from
+the `ANDROID_KEYSTORE_BASE64` secret, signs with `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`, runs `assembleRelease` and
+verifies the result with `apksigner`. Pushing a `v*` tag runs
+`.github/workflows/release.yml`, which publishes the same signed
+`ImageTools-Android.apk` on GitHub Releases.
 
 Local build (optional): open this `android/` folder in Android Studio,
 or run `./gradlew :app:assembleDebug` with JDK 17 and Android SDK 35.
+For a release-signed local build, put the keystore and a `keystore.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) into an untracked
+`../signing/` folder and run `./gradlew :app:assembleRelease`.

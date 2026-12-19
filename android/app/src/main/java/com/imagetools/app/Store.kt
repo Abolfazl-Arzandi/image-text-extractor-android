@@ -13,7 +13,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-const val APP_VERSION = "1.1"
+val APP_VERSION: String = BuildConfig.VERSION_NAME
 
 /** A user-added provider from the Settings tab. [protocol] is "openai"
  *  (OpenAI-compatible REST) or "anthropic" (Anthropic Messages API). */
