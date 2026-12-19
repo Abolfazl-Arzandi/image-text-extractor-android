@@ -69,8 +69,8 @@ fun VideoScreen(prefs: Prefs) {
                     LogStore.log("Loaded ${OcCatalog.models.size} OpenCode models")
                 }
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -109,8 +109,8 @@ fun VideoScreen(prefs: Prefs) {
                 status = "Video generated — save it below"
                 LogStore.log("Video generation finished (${bytes.size} bytes)")
             } catch (e: Exception) {
-                status = "Video generation failed: ${e.message}"
-                LogStore.log("Video generation failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Video generation failed: ${describeError(e)}"
+                LogStore.logError("Video generation failed", e)
             } finally { busy = false }
         }
     }
@@ -208,8 +208,8 @@ fun TtsScreen(prefs: Prefs) {
                     status = "Models loaded"
                 }
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -248,8 +248,8 @@ fun TtsScreen(prefs: Prefs) {
                 status = "Speech generated"
                 LogStore.log("Text-to-speech finished")
             } catch (e: Exception) {
-                status = "Speech generation failed: ${e.message}"
-                LogStore.log("Text-to-speech failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Speech generation failed: ${describeError(e)}"
+                LogStore.logError("Text-to-speech failed", e)
             } finally { busy = false }
         }
     }
@@ -352,8 +352,8 @@ fun SttScreen(prefs: Prefs) {
                     status = "Models loaded"
                 }
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -395,8 +395,8 @@ fun SttScreen(prefs: Prefs) {
                 status = "Transcription finished"
                 LogStore.log("Speech-to-text finished")
             } catch (e: Exception) {
-                status = "Transcription failed: ${e.message}"
-                LogStore.log("Speech-to-text failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Transcription failed: ${describeError(e)}"
+                LogStore.logError("Speech-to-text failed", e)
             } finally { busy = false }
         }
     }
@@ -511,8 +511,8 @@ fun VisionScreen(prefs: Prefs) {
                     status = "Models loaded"
                 }
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -563,8 +563,8 @@ fun VisionScreen(prefs: Prefs) {
                 status = "Analysis finished"
                 LogStore.log("Vision analysis finished")
             } catch (e: Exception) {
-                status = "Analysis failed: ${e.message}"
-                LogStore.log("Vision analysis failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Analysis failed: ${describeError(e)}"
+                LogStore.logError("Vision analysis failed", e)
             } finally { busy = false }
         }
     }

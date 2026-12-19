@@ -57,8 +57,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LogStore.init(this)
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, error ->
+            LogStore.logNow(
+                "CRASH on ${thread.name}: ${describeError(error)}\n${error.stackTraceToString().take(2500)}",
+                "ERROR",
+            )
+            previousHandler?.uncaughtException(thread, error)
+        }
         val prefs = Prefs(this)
-        LogStore.log("Image Tools started")
+        LogStore.log(
+            "Image Tools ${APP_VERSION} started (Android ${android.os.Build.VERSION.RELEASE}, API ${android.os.Build.VERSION.SDK_INT})"
+        )
         setContent {
             ImageToolsTheme {
                 Surface(modifier = Modifier.fillMaxSize(), color = Palette.Background) {
@@ -143,6 +153,41 @@ private fun AppShell(prefs: Prefs) {
                 "tools" -> ToolsScreen(prefs)
                 "jev" -> JevScreen(prefs)
                 else -> SettingsScreen(prefs)
+            }
+        }
+
+        // Persistent error banner: failures surface here whichever tab is open
+        // and wherever the user has scrolled, not only in the Settings logs.
+        LogStore.lastError?.let { error ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Palette.Surface)
+                    .border(1.dp, Palette.Danger.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Last error", color = Palette.Danger, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        error.lineSequence().take(5).joinToString("\n"),
+                        color = Palette.TextPrimary,
+                        fontSize = 12.sp,
+                    )
+                }
+                Text(
+                    "Dismiss",
+                    color = Palette.TextSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { LogStore.clearError() }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                )
             }
         }
 

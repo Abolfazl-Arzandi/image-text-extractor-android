@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -21,6 +22,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 const val OCR_PROMPT =
@@ -29,7 +31,37 @@ const val OCR_PROMPT =
     "explanation, no translation, no summary, no extra commentary. If there is no " +
     "text in the image, output exactly: [No text found]"
 
-private val http = OkHttpClient.Builder()
+/** Records every HTTP attempt (method, URL, status, timing, error body) in
+ *  the Settings log, so a request that never reaches the server still leaves
+ *  a trace with the exact exception. Secrets in headers are never logged. */
+private val traceInterceptor = okhttp3.Interceptor { chain ->
+    val req = chain.request()
+    val started = System.nanoTime()
+    try {
+        val resp = chain.proceed(req)
+        val ms = (System.nanoTime() - started) / 1_000_000
+        val auth = if (req.header("Authorization") != null || req.header("x-api-key") != null) " [auth]" else ""
+        LogStore.log("HTTP ${req.method} ${req.url}$auth -> ${resp.code} ${resp.message} ($ms ms)")
+        if (!resp.isSuccessful) {
+            val snippet = try {
+                resp.peekBody(4096).string().replace(Regex("\\s+"), " ").take(900)
+            } catch (_: Exception) { "" }
+            LogStore.log("HTTP error body: $snippet", "WARN")
+        }
+        resp
+    } catch (e: IOException) {
+        val ms = (System.nanoTime() - started) / 1_000_000
+        LogStore.log("HTTP ${req.method} ${req.url} FAILED after $ms ms: ${describeError(e)}", "ERROR")
+        throw e
+    }
+}
+
+// HTTP/1.1 is forced deliberately: OkHttp's HTTP/2 upgrade/negotiation is a
+// common cause of connections dying behind VPNs, carrier NATs and middleboxes,
+// while every API the app talks to also serves plain HTTP/1.1.
+internal val http = OkHttpClient.Builder()
+    .addInterceptor(traceInterceptor)
+    .protocols(listOf(Protocol.HTTP_1_1))
     .connectTimeout(30, TimeUnit.SECONDS)
     .readTimeout(300, TimeUnit.SECONDS)
     .writeTimeout(120, TimeUnit.SECONDS)
@@ -40,10 +72,19 @@ private fun JSONObject.body() = toString().toRequestBody("application/json".toMe
 
 private fun errorDetail(resp: okhttp3.Response): String {
     val text = resp.body?.string().orEmpty()
+    if (text.isBlank()) return "(empty response body)"
     return try {
-        val err = JSONObject(text).optJSONObject("error")
+        val json = JSONObject(text)
+        val err = json.optJSONObject("error")
         err?.optString("message")?.ifBlank { null }
-            ?: JSONObject(text).optString("message").ifBlank { text.take(1000) }
+            ?: err?.optString("type")?.ifBlank { null }
+            ?: json.optString("message").ifBlank { null }
+            ?: json.optJSONArray("errors")?.let { arr ->
+                (0 until arr.length()).mapNotNull {
+                    arr.optJSONObject(it)?.optString("message")?.ifBlank { null }
+                }.joinToString("; ").ifBlank { null }
+            }
+            ?: text.take(1000)
     } catch (_: Exception) {
         text.take(1000)
     }
@@ -51,9 +92,16 @@ private fun errorDetail(resp: okhttp3.Response): String {
 
 private fun fail(resp: okhttp3.Response, provider: String): Nothing {
     val detail = errorDetail(resp)
-    val hint = if (resp.code == 401 || resp.code == 403)
-        "\n\nCheck the API key in the Settings tab, and that the model is enabled for your workspace." else ""
-    throw RuntimeException("$provider error (${resp.code}):\n$detail$hint")
+    val request = resp.request
+    val hint = when (resp.code) {
+        401, 403 -> "\n\nCheck the API key in the Settings tab, and that the model is enabled for your account."
+        404 -> "\n\nCheck the model ID (or the Base URL for a custom provider)."
+        429 -> "\n\nRate limit or quota reached — wait a moment or check your plan/billing."
+        else -> ""
+    }
+    throw RuntimeException(
+        "$provider error (${resp.code} ${resp.message}) from ${request.method} ${request.url}:\n$detail$hint"
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -518,8 +566,7 @@ suspend fun cfGenerateImage(
     if (!negative.isNullOrBlank() && info?.supportsNegative == true) payload.put("negative_prompt", negative)
     if (seed != null && info?.supportsSeed == true) payload.put("seed", seed)
     val url = cfRunUrl(account, model)
-    fun parseBytes(resp: okhttp3.Response): ByteArray? {
-        val bytes = resp.body?.bytes() ?: return null
+    fun extractImage(bytes: ByteArray): ByteArray? {
         if (bytes.size > 4 && bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte()) return bytes
         if (bytes.size > 2 && bytes[0].toInt() and 0xFF == 0xFF && bytes[1].toInt() and 0xFF == 0xD8) return bytes
         return try {
@@ -530,20 +577,29 @@ suspend fun cfGenerateImage(
             if (b64.isNotBlank()) Base64.decode(b64.substringAfter(",", b64), Base64.DEFAULT) else null
         } catch (_: Exception) { null }
     }
+    fun detailOf(bytes: ByteArray): String = try {
+        JSONObject(String(bytes)).toString(2).take(1000)
+    } catch (_: Exception) { String(bytes).take(1000) }
+
     val jsonReq = Request.Builder().url(url)
         .header("Authorization", "Bearer $token").post(payload.body()).build()
     http.newCall(jsonReq).execute().use { resp ->
-        parseBytes(resp)?.let { return@withContext it }
-        // Retry as multipart form data (FLUX.2 partner models require it).
-        val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
-        val keys = listOf("prompt", "negative_prompt", "width", "height", "guidance", "seed", stepsParam)
-        for (key in keys) if (payload.has(key)) builder.addFormDataPart(key, payload.opt(key).toString())
-        val mpReq = Request.Builder().url(url).header("Authorization", "Bearer $token")
-            .post(builder.build()).build()
-        http.newCall(mpReq).execute().use { resp2 ->
-            parseBytes(resp2)?.let { return@withContext it }
-            fail(resp2, "Cloudflare image")
-        }
+        val bytes = resp.body?.bytes() ?: ByteArray(0)
+        extractImage(bytes)?.let { return@withContext it }
+        if (!resp.isSuccessful) throw RuntimeException(
+            "Cloudflare image error (${resp.code} ${resp.message}) from POST $url:\n${detailOf(bytes)}")
+        // Failed as JSON — retry as multipart form data (FLUX.2 partner models require it).
+    }
+    val builder = MultipartBody.Builder().setType(MultipartBody.FORM)
+    val keys = listOf("prompt", "negative_prompt", "width", "height", "guidance", "seed", stepsParam)
+    for (key in keys) if (payload.has(key)) builder.addFormDataPart(key, payload.opt(key).toString())
+    val mpReq = Request.Builder().url(url).header("Authorization", "Bearer $token")
+        .post(builder.build()).build()
+    http.newCall(mpReq).execute().use { resp ->
+        val bytes = resp.body?.bytes() ?: ByteArray(0)
+        extractImage(bytes)?.let { return@withContext it }
+        throw RuntimeException(
+            "Cloudflare image error (${resp.code} ${resp.message}) from POST $url:\n${detailOf(bytes)}")
     }
 }
 
@@ -575,8 +631,14 @@ suspend fun cfTts(account: String, token: String, model: String, text: String): 
             .post(JSONObject().put("text", text).body()).build()
         http.newCall(req).execute().use { resp ->
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            if (resp.isSuccessful && bytes.isNotEmpty() && bytes[0].toInt() != '{'.code) return@withContext bytes
-            fail(resp, "Cloudflare TTS")
+            val isJson = (resp.header("Content-Type") ?: "").contains("application/json") ||
+                (bytes.isNotEmpty() && bytes[0].toInt() == '{'.code)
+            if (resp.isSuccessful && bytes.isNotEmpty() && !isJson) return@withContext bytes
+            val detail = try {
+                JSONObject(String(bytes)).toString(2).take(1000)
+            } catch (_: Exception) { String(bytes).take(1000).ifBlank { "(empty response body)" } }
+            throw RuntimeException(
+                "Cloudflare TTS error (${resp.code} ${resp.message}) from POST ${cfRunUrl(account, model)}:\n$detail")
         }
     }
 
@@ -743,10 +805,15 @@ suspend fun ocTts(apiKey: String, model: String, text: String, voice: String, in
         val req = Request.Builder().url("$base/audio/speech")
             .header("Authorization", "Bearer $apiKey").post(payload.body()).build()
         http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) fail(resp, "OpenCode TTS")
             val bytes = resp.body?.bytes() ?: ByteArray(0)
-            if ((resp.headers["Content-Type"] ?: "").contains("application/json")) fail(resp, "OpenCode TTS")
-            bytes
+            val isJson = (resp.header("Content-Type") ?: "").contains("application/json") ||
+                (bytes.isNotEmpty() && bytes[0].toInt() == '{'.code)
+            if (resp.isSuccessful && bytes.isNotEmpty() && !isJson) return@withContext bytes
+            val detail = try {
+                JSONObject(String(bytes)).toString(2).take(1000)
+            } catch (_: Exception) { String(bytes).take(1000).ifBlank { "(empty response body)" } }
+            throw RuntimeException(
+                "OpenCode TTS error (${resp.code} ${resp.message}) from POST $base/audio/speech:\n$detail")
         }
     }
 
@@ -884,12 +951,35 @@ private data class Quad(val a: String, val b: String, val c: JSONObject, val d: 
 // User-added custom providers (OpenAI-compatible or Anthropic-compatible)
 // ---------------------------------------------------------------------------
 
+/** Cleans a user-typed Base URL: trims spaces/slashes, removes a pasted
+ *  endpoint suffix (/chat/completions, /messages, /models, …), adds https://
+ *  when the scheme is missing, and appends /v1 to a bare host (both the
+ *  OpenAI and Anthropic protocols serve their endpoints under /v1). */
+fun normalizeCustomBase(raw: String): String {
+    var base = raw.trim().trimEnd('/')
+    if (base.isEmpty()) return base
+    if (!base.contains("://")) base = "https://$base"
+    val suffixes = listOf(
+        "/chat/completions", "/completions", "/messages", "/responses", "/models",
+        "/images/generations", "/audio/speech", "/audio/transcriptions", "/embeddings",
+    )
+    for (suffix in suffixes) {
+        if (base.endsWith(suffix, ignoreCase = true)) {
+            base = base.dropLast(suffix.length).trimEnd('/')
+            break
+        }
+    }
+    val afterScheme = base.substring(base.indexOf("://") + 3)
+    if (!afterScheme.contains('/')) base = "$base/v1"
+    return base
+}
+
 private fun customBase(provider: CustomProvider): String =
-    provider.baseUrl.trim().trimEnd('/')
+    normalizeCustomBase(provider.baseUrl)
 
 suspend fun fetchCustomModels(baseUrl: String, apiKey: String, protocol: String): List<String> =
     withContext(Dispatchers.IO) {
-        val base = baseUrl.trim().trimEnd('/')
+        val base = normalizeCustomBase(baseUrl)
         val builder = Request.Builder().url("$base/models")
         if (protocol == "anthropic") {
             builder.header("x-api-key", apiKey)

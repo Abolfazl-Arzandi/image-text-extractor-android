@@ -91,7 +91,7 @@ fun ExtractScreen(prefs: Prefs) {
                 }
                 urlText = ""
             } catch (e: Exception) {
-                status = "Could not open the selected file: ${e.message}"
+                status = "Could not open the selected file: ${describeError(e)}"
             }
         }
     }
@@ -136,8 +136,8 @@ fun ExtractScreen(prefs: Prefs) {
                 }
                 status = "Models loaded"
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally {
                 loadingModels = false
             }
@@ -301,8 +301,8 @@ fun ExtractScreen(prefs: Prefs) {
                 LogStore.log("Text extraction finished (${result.length} characters)")
             } catch (e: Exception) {
                 status = "Text extraction failed"
-                LogStore.log("Text extraction failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
-                if (output.isBlank()) output = "Error: ${e.message}"
+                LogStore.logError("Text extraction failed", e)
+                if (output.isBlank()) output = "Error: ${describeError(e)}"
             } finally {
                 busy = false
             }
@@ -435,8 +435,8 @@ fun GenerateScreen(prefs: Prefs) {
                 }
                 status = "Models loaded"
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -486,8 +486,8 @@ fun GenerateScreen(prefs: Prefs) {
                 status = "Image generated"
                 LogStore.log("Image generation finished")
             } catch (e: Exception) {
-                status = "Image generation failed: ${e.message}"
-                LogStore.log("Image generation failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Image generation failed: ${describeError(e)}"
+                LogStore.logError("Image generation failed", e)
             } finally { busy = false }
         }
     }

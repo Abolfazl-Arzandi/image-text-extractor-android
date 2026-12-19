@@ -13,6 +13,16 @@ providers in every section.
   there too.
 - Each section keeps its own provider and model selection, so switching
   providers never overwrites another provider's settings.
+- **Custom providers**: add any OpenAI-compatible or Anthropic-compatible
+  endpoint (name, Base URL, API key, model IDs) in Settings. It then appears
+  in every section's provider switch. Base URLs are normalized (scheme, `/v1`,
+  pasted endpoint suffixes) before requests are sent.
+- **Diagnostics**: Settings → Diagnostics runs a connectivity → DNS → TCP →
+  HTTPS → authenticated-provider check and reports each step.
+- **Logs**: every HTTP request/response (method, URL, status, timing, error
+  body, exception) and every failure is logged in full to Settings → Logs and
+  `app.log`; the latest error is also shown in a banner on every tab.
+  Cleartext HTTP is enabled for local/LAN custom endpoints.
 
 ## Build
 

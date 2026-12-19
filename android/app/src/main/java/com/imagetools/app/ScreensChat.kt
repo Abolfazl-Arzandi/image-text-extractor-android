@@ -103,8 +103,8 @@ fun ChatScreen(prefs: Prefs) {
                     status = "Models loaded"
                 }
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -166,8 +166,8 @@ fun ChatScreen(prefs: Prefs) {
                 status = "Reply received"
                 LogStore.log("Chat reply received (${reply.length} characters)")
             } catch (e: Exception) {
-                status = "Chat request failed: ${e.message}"
-                LogStore.log("Chat failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Chat request failed: ${describeError(e)}"
+                LogStore.logError("Chat failed", e)
             } finally { busy = false }
         }
     }
@@ -358,8 +358,8 @@ fun ToolsScreen(prefs: Prefs) {
                     status = "Models loaded"
                 }
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -492,8 +492,8 @@ fun ToolsScreen(prefs: Prefs) {
                 status = "Done"
                 LogStore.log("Text tools finished: category=$category")
             } catch (e: Exception) {
-                status = "Model run failed: ${e.message}"
-                LogStore.log("Text tools failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Model run failed: ${describeError(e)}"
+                LogStore.logError("Text tools failed", e)
             } finally { busy = false }
         }
     }
@@ -596,8 +596,8 @@ fun JevScreen(prefs: Prefs) {
                 status = "Models loaded"
                 LogStore.log("Loaded ${OcCatalog.models.size} OpenCode models")
             } catch (e: Exception) {
-                status = "Could not load models: ${e.message}"
-                LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Could not load models: ${describeError(e)}"
+                LogStore.logError("Model load failed", e)
             } finally { loadingModels = false }
         }
     }
@@ -631,8 +631,8 @@ fun JevScreen(prefs: Prefs) {
                     else "Answer received"
                 LogStore.log("Jev answer received")
             } catch (e: Exception) {
-                status = "Jev request failed: ${e.message}"
-                LogStore.log("Jev request failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                status = "Jev request failed: ${describeError(e)}"
+                LogStore.logError("Jev request failed", e)
             } finally { busy = false }
         }
     }
@@ -705,6 +705,8 @@ fun SettingsScreen(prefs: Prefs) {
     var cpModels by remember { mutableStateOf("") }
     var cpEditingId by remember { mutableStateOf<String?>(null) }
     var cpFetching by remember { mutableStateOf(false) }
+    var diagBusy by remember { mutableStateOf(false) }
+    var diagReport by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
 
     LaunchedEffect(LogStore.lines.size) {
@@ -834,8 +836,8 @@ fun SettingsScreen(prefs: Prefs) {
                                 status = "Fetched ${ids.size} models"
                                 LogStore.log("Fetched ${ids.size} models from ${cpBase.trim()}")
                             } catch (e: Exception) {
-                                status = "Could not fetch models: ${e.message}"
-                                LogStore.log("Fetching custom models failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                                status = "Could not fetch models: ${describeError(e)}"
+                                LogStore.logError("Fetching custom models failed", e)
                             } finally { cpFetching = false }
                         }
                     }
@@ -863,6 +865,43 @@ fun SettingsScreen(prefs: Prefs) {
                     customList = prefs.customProviders()
                     status = "Saved provider ${provider.name} — it now appears in every section's provider switch"
                     LogStore.log("Custom provider saved: ${provider.name} ($cpProtocol, ${models.size} models)")
+                }
+            }
+        }
+
+        SectionCard("Diagnostics") {
+            HintText("Checks the device network (connectivity, DNS, TCP, HTTPS) and then calls each saved provider with your real key. Every step is written to the Logs below, so the exact failing layer is visible.")
+            SecondaryButton(if (diagBusy) "Running diagnostics…" else "Test network & providers", enabled = !diagBusy) {
+                diagBusy = true
+                status = "Running diagnostics…"
+                scope.launch {
+                    try {
+                        diagReport = runDiagnostics(context, prefs)
+                        status = diagReport.lineSequence().lastOrNull { it.isNotBlank() }.orEmpty()
+                    } catch (e: Exception) {
+                        diagReport = "Diagnostics crashed: ${describeError(e)}"
+                        status = "Diagnostics failed"
+                        LogStore.logError("Diagnostics failed", e)
+                    } finally { diagBusy = false }
+                }
+            }
+            if (diagReport.isNotEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, Palette.Border, RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    diagReport.trimEnd().lines().forEach { line ->
+                        val color = when {
+                            line.startsWith("OK") -> Palette.TextSecondary
+                            line.startsWith("FAIL") -> Palette.Danger
+                            else -> Palette.TextMuted
+                        }
+                        Text(line, color = color, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    }
                 }
             }
         }
@@ -910,7 +949,7 @@ fun SettingsScreen(prefs: Prefs) {
         }
 
         SectionCard("About") {
-            Text("Image Tools 1.0", color = Palette.TextPrimary, fontSize = 15.sp)
+            Text("Image Tools $APP_VERSION", color = Palette.TextPrimary, fontSize = 15.sp)
             HintText("Extract text (image/PDF), generate images and video, chat, vision, speech and decision tools — powered by NVIDIA, Cloudflare Workers AI and the OpenCode inference API. Keys never leave this device.")
         }
         StatusText(status)

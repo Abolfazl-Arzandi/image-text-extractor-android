@@ -2,13 +2,18 @@ package com.imagetools.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+const val APP_VERSION = "1.1"
 
 /** A user-added provider from the Settings tab. [protocol] is "openai"
  *  (OpenAI-compatible REST) or "anthropic" (Anthropic Messages API). */
@@ -102,11 +107,42 @@ fun customProviderKey(id: String) = "custom:$id"
 fun customIdFromKey(key: String): String? =
     if (key.startsWith("custom:")) key.removePrefix("custom:") else null
 
-/** In-memory + on-disk activity log, shown in the Settings tab. */
+/** Human-readable, complete description of an error (never truncated to the
+ *  first line, so the real reason reaches both the status text and the log). */
+fun describeError(e: Throwable): String {
+    val sb = StringBuilder()
+    sb.append(e.javaClass.simpleName)
+    val msg = e.message?.trim().orEmpty()
+    if (msg.isNotEmpty()) sb.append(": ").append(msg.take(1800))
+    var cause = e.cause
+    var depth = 0
+    while (cause != null && cause !== e && depth < 2) {
+        sb.append("\ncaused by ").append(cause.javaClass.simpleName)
+        val cmsg = cause.message?.trim().orEmpty()
+        if (cmsg.isNotEmpty()) sb.append(": ").append(cmsg.take(600))
+        cause = cause.cause
+        depth++
+    }
+    return sb.toString()
+}
+
+/** In-memory + on-disk activity log, shown in the Settings tab.
+ *  Safe to call from any thread: the in-memory list is only touched on the
+ *  main thread and file writes happen on one background thread in order. */
 object LogStore {
     val lines = mutableStateListOf<String>()
+    /** Last error, shown as a persistent banner above the section tabs so
+     *  failures are visible no matter which screen is open or scrolled. */
+    var lastError by mutableStateOf<String?>(null)
+        private set
     private var file: File? = null
-    private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.US)
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "log-writer").apply { isDaemon = true }
+    }
+
+    private fun stamp(): String =
+        SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
 
     fun init(context: Context) {
         if (file == null) {
@@ -122,19 +158,58 @@ object LogStore {
         }
     }
 
-    fun log(message: String, level: String = "INFO") {
-        val line = "[${timeFormat.format(Date())}] [$level] $message"
+    private fun addLine(line: String) {
         lines.add(line)
         while (lines.size > 1000) lines.removeAt(0)
-        try {
-            file?.appendText(line + "\n")
-        } catch (_: Exception) {
+    }
+
+    fun log(message: String, level: String = "INFO") {
+        val line = "[${stamp()}] [$level] $message"
+        val f = file
+        if (f != null) {
+            try {
+                writer.execute {
+                    try { f.appendText(line + "\n") } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {}
+        }
+        val onMain = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        if (onMain) {
+            addLine(line)
+        } else {
+            mainHandler.post { addLine(line) }
+        }
+        if (level == "ERROR") {
+            val shown = message.take(600)
+            if (onMain) lastError = shown else mainHandler.post { lastError = shown }
         }
     }
 
+    fun logError(prefix: String, e: Throwable) {
+        log("$prefix: ${describeError(e)}", "ERROR")
+    }
+
+    /** Synchronous append used from the crash handler, where queued writes
+     *  would be lost when the process exits. */
+    fun logNow(message: String, level: String = "INFO") {
+        val line = "[${stamp()}] [$level] $message"
+        try { file?.appendText(line + "\n") } catch (_: Exception) {}
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) addLine(line)
+    }
+
+    fun clearError() { lastError = null }
+
     fun clear() {
         lines.clear()
-        try { file?.writeText("") } catch (_: Exception) {}
+        lastError = null
+        val f = file
+        if (f != null) {
+            try {
+                writer.execute {
+                    try { f.writeText("") } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {}
+        }
     }
 
     fun allText(): String = lines.joinToString("\n")
