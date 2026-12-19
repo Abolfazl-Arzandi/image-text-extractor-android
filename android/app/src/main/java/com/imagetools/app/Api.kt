@@ -375,34 +375,75 @@ private fun extractResponsesText(data: JSONObject): String {
 // NVIDIA
 // ---------------------------------------------------------------------------
 
-suspend fun nvidiaOcr(apiKey: String, model: String, imageSource: String): String =
-    withContext(Dispatchers.IO) {
-        val payload = JSONObject()
-            .put("model", model)
-            .put("max_tokens", 8192)
-            .put("stream", false)
-            .put("temperature", 0.0)
-            .put(
-                "messages", JSONArray().put(
-                    JSONObject().put("role", "user").put(
-                        "content", JSONArray()
-                            .put(JSONObject().put("type", "text").put("text", OCR_PROMPT))
-                            .put(JSONObject().put("type", "image_url")
-                                .put("image_url", JSONObject().put("url", imageSource)))
-                    )
-                )
-            )
-        val req = Request.Builder()
-            .url("https://integrate.api.nvidia.com/v1/chat/completions")
-            .header("Authorization", "Bearer $apiKey")
-            .post(payload.body())
-            .build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) fail(resp, "NVIDIA")
-            val text = extractChatText(JSONObject(resp.body!!.string()))
-            text.ifBlank { "[The model returned no text. Try again.]" }
-        }
+val NVIDIA_CHAT_MODELS = listOf(
+    "meta/llama-3.3-70b-instruct",
+    "meta/llama-3.1-8b-instruct",
+    "meta/llama-3.1-70b-instruct",
+    "qwen/qwen2.5-32b-instruct",
+    "qwen/qwen2.5-coder-32b-instruct",
+    "nvidia/llama-3.1-nemotron-70b-instruct",
+    "microsoft/phi-3.5-mini-instruct",
+)
+
+suspend fun fetchNvidiaChatModels(apiKey: String): List<String> = withContext(Dispatchers.IO) {
+    val req = Request.Builder()
+        .url("https://integrate.api.nvidia.com/v1/models")
+        .header("Authorization", "Bearer $apiKey")
+        .build()
+    http.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) fail(resp, "NVIDIA models")
+        val data = JSONObject(resp.body!!.string()).optJSONArray("data") ?: JSONArray()
+        val ids = (0 until data.length())
+            .mapNotNull { data.optJSONObject(it)?.optString("id")?.ifBlank { null } }
+        val excluded = listOf(
+            "embed", "rerank", "guard", "reward", "diffusion", "stable-video",
+            "audio", "speech", "tts", "asr", "parakeet",
+        )
+        val chatIds = ids.filter { id -> excluded.none { id.lowercase().contains(it) } }
+        (NVIDIA_CHAT_MODELS + chatIds).distinct()
     }
+}
+
+/** One chat turn on NVIDIA's OpenAI-compatible integrate API. Used by the
+ *  Chat, Vision and Tools sections (and OCR, via [nvidiaOcr]). */
+suspend fun nvidiaChat(
+    apiKey: String, model: String, prompt: String, system: String = "",
+    imageSource: String? = null,
+): String = withContext(Dispatchers.IO) {
+    val messages = JSONArray()
+    if (system.isNotBlank()) {
+        messages.put(JSONObject().put("role", "system").put("content", system))
+    }
+    val content: Any = if (!imageSource.isNullOrBlank()) {
+        JSONArray()
+            .put(JSONObject().put("type", "text").put("text", prompt))
+            .put(JSONObject().put("type", "image_url")
+                .put("image_url", JSONObject().put("url", imageSource)))
+    } else {
+        prompt
+    }
+    messages.put(JSONObject().put("role", "user").put("content", content))
+    val payload = JSONObject()
+        .put("model", model)
+        .put("max_tokens", 8192)
+        .put("stream", false)
+        .put("temperature", 0.0)
+        .put("messages", messages)
+    val req = Request.Builder()
+        .url("https://integrate.api.nvidia.com/v1/chat/completions")
+        .header("Authorization", "Bearer $apiKey")
+        .post(payload.body())
+        .build()
+    http.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) fail(resp, "NVIDIA chat")
+        extractChatText(JSONObject(resp.body!!.string()))
+    }
+}
+
+suspend fun nvidiaOcr(apiKey: String, model: String, imageSource: String): String {
+    val text = nvidiaChat(apiKey, model, OCR_PROMPT, imageSource = imageSource)
+    return text.ifBlank { "[The model returned no text. Try again.]" }
+}
 
 // ---------------------------------------------------------------------------
 // Cloudflare

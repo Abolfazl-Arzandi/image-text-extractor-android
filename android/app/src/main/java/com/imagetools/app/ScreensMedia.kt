@@ -384,6 +384,8 @@ fun VisionScreen(prefs: Prefs) {
     var provider by remember { mutableStateOf(prefs.get("vision_provider", "cloudflare")) }
     var cfModel by remember { mutableStateOf(prefs.get("vision_cf_model", CF_VISION_MODELS[0])) }
     var ocModel by remember { mutableStateOf(prefs.get("vision_oc_model", "nemotron-3.5-super-vl-free")) }
+    var nvModel by remember { mutableStateOf(prefs.get("vision_nv_model", NVIDIA_VISION_MODELS[0])) }
+    var nvModels by remember { mutableStateOf(NVIDIA_VISION_MODELS) }
     var prompt by remember { mutableStateOf("Describe this image.") }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
     var fileLabel by remember { mutableStateOf("No image selected") }
@@ -409,7 +411,14 @@ fun VisionScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "cloudflare") {
+                if (provider == "nvidia") {
+                    if (prefs.nvidiaKey.isBlank()) {
+                        status = "Enter the NVIDIA key in Settings first."; return@launch
+                    }
+                    nvModels = fetchNvidiaModels(prefs.nvidiaKey)
+                    status = "Loaded ${nvModels.size} NVIDIA vision models"
+                    LogStore.log("Loaded ${nvModels.size} NVIDIA vision models")
+                } else if (provider == "cloudflare") {
                     if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) {
                         status = "Enter Cloudflare Account ID + token in Settings first."; return@launch
                     }
@@ -430,7 +439,11 @@ fun VisionScreen(prefs: Prefs) {
         if (uri == null) { status = "Choose an image first."; return }
         busy = true
         status = "Analyzing…"
-        val model = if (provider == "cloudflare") cfModel else ocModel
+        val model = when (provider) {
+            "cloudflare" -> cfModel
+            "nvidia" -> nvModel
+            else -> ocModel
+        }
         LogStore.log("Vision analysis started: provider=$provider model=$model")
         scope.launch {
             try {
@@ -438,7 +451,12 @@ fun VisionScreen(prefs: Prefs) {
                     val bmp = decodeBitmapDownscaled(context, uri, if (provider == "cloudflare") 512 else 1024)
                     val jpeg = bitmapToBytes(bmp, android.graphics.Bitmap.CompressFormat.JPEG, 88)
                     bmp.recycle()
-                    if (provider == "cloudflare") {
+                    if (provider == "nvidia") {
+                        if (prefs.nvidiaKey.isBlank()) throw RuntimeException(
+                            "NVIDIA API key missing — add it in the Settings tab.")
+                        nvidiaChat(prefs.nvidiaKey, model, prompt.ifBlank { "Describe this image." },
+                            imageSource = bytesToDataUrl(jpeg, "image/jpeg"))
+                    } else if (provider == "cloudflare") {
                         if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) throw RuntimeException(
                             "Cloudflare Account ID/token missing — add them in the Settings tab.")
                         cfVision(prefs.cfAccount, prefs.cfToken, model, jpeg, prompt.ifBlank { "Describe this image." })
@@ -464,16 +482,19 @@ fun VisionScreen(prefs: Prefs) {
     ScreenColumn("Vision", "Classifies or describes an image with a vision model") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = listOf(
+                    "cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA"),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("vision_provider", it) },
             )
-            if (provider == "cloudflare") {
-                ModelPicker("Cloudflare vision model", cfModel,
+            when (provider) {
+                "cloudflare" -> ModelPicker("Cloudflare vision model", cfModel,
                     { cfModel = it; prefs.put("vision_cf_model", it) },
                     CF_VISION_MODELS, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-            } else {
-                ModelPicker("OpenCode vision model", ocModel,
+                "nvidia" -> ModelPicker("NVIDIA vision model", nvModel,
+                    { nvModel = it; prefs.put("vision_nv_model", it) },
+                    nvModels, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                else -> ModelPicker("OpenCode vision model", ocModel,
                     { ocModel = it; prefs.put("vision_oc_model", it) },
                     ocVisionIds(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
             }

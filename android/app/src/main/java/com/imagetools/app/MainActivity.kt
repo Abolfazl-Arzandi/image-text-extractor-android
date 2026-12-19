@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -70,7 +73,16 @@ class MainActivity : ComponentActivity() {
 private fun AppShell(prefs: Prefs) {
     var tab by remember { mutableStateOf("extract") }
 
-    Column(Modifier.fillMaxSize().background(Palette.Background)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Palette.Background)
+            // Keep the header clear of the status bar / gesture bar, and lift
+            // content above the keyboard (targetSdk 35 is edge-to-edge).
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
         // Brand header
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),

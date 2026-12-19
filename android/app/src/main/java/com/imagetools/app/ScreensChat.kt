@@ -56,6 +56,8 @@ fun ChatScreen(prefs: Prefs) {
     var provider by remember { mutableStateOf(prefs.get("chat_provider", "cloudflare")) }
     var cfModel by remember { mutableStateOf(prefs.get("chat_cf_model", CF_CHAT_MODELS[0])) }
     var ocModel by remember { mutableStateOf(prefs.get("oc_chat_model", "big-pickle")) }
+    var nvModel by remember { mutableStateOf(prefs.get("chat_nv_model", NVIDIA_CHAT_MODELS[0])) }
+    var nvModels by remember { mutableStateOf(NVIDIA_CHAT_MODELS) }
     var system by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
@@ -76,7 +78,14 @@ fun ChatScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "cloudflare") {
+                if (provider == "nvidia") {
+                    if (prefs.nvidiaKey.isBlank()) {
+                        status = "Enter the NVIDIA key in Settings first."; return@launch
+                    }
+                    nvModels = fetchNvidiaChatModels(prefs.nvidiaKey)
+                    status = "Loaded ${nvModels.size} NVIDIA models"
+                    LogStore.log("Loaded ${nvModels.size} NVIDIA chat models")
+                } else if (provider == "cloudflare") {
                     if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) {
                         status = "Enter Cloudflare Account ID + token in Settings first."; return@launch
                     }
@@ -95,13 +104,27 @@ fun ChatScreen(prefs: Prefs) {
     fun send() {
         if (message.isBlank()) { status = "Write your message first."; return }
         busy = true
-        val model = if (provider == "cloudflare") cfModel else ocModel
+        val model = when (provider) {
+            "cloudflare" -> cfModel
+            "nvidia" -> nvModel
+            else -> ocModel
+        }
         status = "Sending…"
         LogStore.log("Chat started: provider=$provider model=$model")
         scope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    if (provider == "cloudflare") {
+                    if (provider == "nvidia") {
+                        if (prefs.nvidiaKey.isBlank()) throw RuntimeException(
+                            "NVIDIA API key missing — add it in the Settings tab.")
+                        val dataUrl = imageUri?.let { uri ->
+                            bytesToDataUrl(
+                                bitmapToBytes(decodeBitmapDownscaled(context, uri, 1280),
+                                    android.graphics.Bitmap.CompressFormat.JPEG, 88),
+                                "image/jpeg")
+                        }
+                        nvidiaChat(prefs.nvidiaKey, model, message, system, dataUrl)
+                    } else if (provider == "cloudflare") {
                         if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) throw RuntimeException(
                             "Cloudflare Account ID/token missing — add them in the Settings tab.")
                         cfChat(prefs.cfAccount, prefs.cfToken, model, message, system)
@@ -131,21 +154,26 @@ fun ChatScreen(prefs: Prefs) {
         }
     }
 
-    ScreenColumn("Chat", "Talk to a Cloudflare or OpenCode language model") {
+    ScreenColumn("Chat", "Talk to a Cloudflare, OpenCode or NVIDIA language model") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = listOf(
+                    "cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA"),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("chat_provider", it) },
             )
-            if (provider == "cloudflare") {
-                ModelPicker("Cloudflare model", cfModel,
+            when (provider) {
+                "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
                     { cfModel = it; prefs.put("chat_cf_model", it) },
                     CF_CHAT_MODELS, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-            } else {
-                ModelPicker("OpenCode model", ocModel,
+                "nvidia" -> ModelPicker("NVIDIA model", nvModel,
+                    { nvModel = it; prefs.put("chat_nv_model", it) },
+                    nvModels, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                else -> ModelPicker("OpenCode model", ocModel,
                     { ocModel = it; prefs.put("oc_chat_model", it) },
                     ocChatIds(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
+            }
+            if (provider != "cloudflare") {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SecondaryButton("Attach image", enabled = !busy) {
                         pickImage.launch(arrayOf("image/*"))
@@ -155,6 +183,9 @@ fun ChatScreen(prefs: Prefs) {
                     }
                 }
                 StatusText(imageLabel)
+                if (provider == "nvidia") {
+                    HintText("Attach an image only with a vision model (e.g. a Llama/Nemotron-VL model from Load models).")
+                }
             }
         }
         SectionCard("Message") {
@@ -184,6 +215,9 @@ private val CF_TOOL_CATEGORIES = listOf(
 private val OC_TOOL_CATEGORIES = listOf(
     "Embeddings", "Translation", "Moderation", "Decision / Extraction",
 )
+private val NV_TOOL_CATEGORIES = listOf(
+    "Translation", "Moderation", "Decision / Extraction",
+)
 
 @Composable
 fun ToolsScreen(prefs: Prefs) {
@@ -193,6 +227,8 @@ fun ToolsScreen(prefs: Prefs) {
     var category by remember { mutableStateOf(prefs.get("tools_category", "Embeddings")) }
     var cfModel by remember { mutableStateOf(prefs.get("tools_cf_model", CF_EMBEDDING_MODELS[0])) }
     var ocModel by remember { mutableStateOf(prefs.get("tools_oc_model", "text-embedding-3-small")) }
+    var nvModel by remember { mutableStateOf(prefs.get("tools_nv_model", NVIDIA_CHAT_MODELS[0])) }
+    var nvModels by remember { mutableStateOf(NVIDIA_CHAT_MODELS) }
     var input by remember { mutableStateOf("") }
     var sourceLang by remember { mutableStateOf("en") }
     var targetLang by remember { mutableStateOf("es") }
@@ -202,7 +238,9 @@ fun ToolsScreen(prefs: Prefs) {
     var loadingModels by remember { mutableStateOf(false) }
 
     fun modelsFor(): List<String> {
-        return if (provider == "opencode") {
+        return if (provider == "nvidia") {
+            nvModels
+        } else if (provider == "opencode") {
             val type = when (category) {
                 "Embeddings" -> "embedding"
                 "Decision / Extraction" -> "decision"
@@ -224,7 +262,12 @@ fun ToolsScreen(prefs: Prefs) {
     }
 
     fun hintFor(): String {
-        return if (provider == "opencode") when (category) {
+        return if (provider == "nvidia") when (category) {
+            "Translation" -> "Enter text, then set source and target language codes (en, es, fa, …)."
+            "Moderation" -> "Enter a user message; an NVIDIA chat model classifies it."
+            "Decision / Extraction" -> "Describe the task and include the content; an NVIDIA chat model answers as JSON."
+            else -> ""
+        } else if (provider == "opencode") when (category) {
             "Embeddings" -> "Enter one text. The result is the embedding size and first values."
             "Translation" -> "Enter text, then set source and target language codes (en, es, fa, …)."
             "Moderation" -> "Enter a user message; a chat model classifies it."
@@ -244,7 +287,14 @@ fun ToolsScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "cloudflare") {
+                if (provider == "nvidia") {
+                    if (prefs.nvidiaKey.isBlank()) {
+                        status = "Enter the NVIDIA key in Settings first."; return@launch
+                    }
+                    nvModels = fetchNvidiaChatModels(prefs.nvidiaKey)
+                    status = "Loaded ${nvModels.size} NVIDIA models"
+                    LogStore.log("Loaded ${nvModels.size} NVIDIA chat models")
+                } else if (provider == "cloudflare") {
                     if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) {
                         status = "Enter Cloudflare Account ID + token in Settings first."; return@launch
                     }
@@ -263,13 +313,46 @@ fun ToolsScreen(prefs: Prefs) {
     fun run() {
         if (input.isBlank()) { status = "Enter input text first."; return }
         busy = true
-        val model = if (provider == "cloudflare") cfModel else ocModel
+        val model = when (provider) {
+            "cloudflare" -> cfModel
+            "nvidia" -> nvModel
+            else -> ocModel
+        }
         status = "Running…"
         LogStore.log("Text tools started: provider=$provider category=$category model=$model")
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    if (provider == "cloudflare") {
+                    if (provider == "nvidia") {
+                        if (prefs.nvidiaKey.isBlank()) throw RuntimeException(
+                            "NVIDIA API key missing — add it in the Settings tab.")
+                        val key = prefs.nvidiaKey
+                        when (category) {
+                            "Translation" -> {
+                                val reply = nvidiaChat(
+                                    key, model,
+                                    "Translate the following text from ${sourceLang.ifBlank { "en" }} " +
+                                        "to ${targetLang.ifBlank { "es" }}. Output only the translation:\n\n$input")
+                                JSONObject().put("translation", reply)
+                                    .put("source", sourceLang).put("target", targetLang)
+                                    .put("model", model).toString(2)
+                            }
+                            "Moderation" -> {
+                                val reply = nvidiaChat(
+                                    key, model,
+                                    "Classify the following user message for moderation. " +
+                                        "Answer with a JSON object like " +
+                                        "{\"allowed\": true/false, \"category\": \"...\", \"reason\": \"...\"} only:\n\n$input")
+                                JSONObject().put("moderation", reply).put("model", model).toString(2)
+                            }
+                            else -> {
+                                val reply = nvidiaChat(
+                                    key, model,
+                                    "Complete the following task. Answer with a JSON object only:\n\n$input")
+                                JSONObject().put("decision", reply).put("model", model).toString(2)
+                            }
+                        }
+                    } else if (provider == "cloudflare") {
                         if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) throw RuntimeException(
                             "Cloudflare Account ID/token missing — add them in the Settings tab.")
                         cfTool(prefs.cfAccount, prefs.cfToken, model, category, input,
@@ -333,25 +416,33 @@ fun ToolsScreen(prefs: Prefs) {
     ScreenColumn("Text tools", "Embeddings, translation, moderation, reranking and more") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = listOf(
+                    "cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA"),
                 selected = provider,
                 onSelect = {
                     provider = it
                     prefs.put("tools_provider", it)
                     if (it == "opencode" && category !in OC_TOOL_CATEGORIES) category = "Embeddings"
+                    if (it == "nvidia" && category !in NV_TOOL_CATEGORIES) category = "Translation"
                     if (it == "cloudflare" && category !in CF_TOOL_CATEGORIES) category = "Embeddings"
                     prefs.put("tools_category", category)
                 },
             )
             ModelPicker("Category", category,
                 { category = it; prefs.put("tools_category", it) },
-                if (provider == "opencode") OC_TOOL_CATEGORIES else CF_TOOL_CATEGORIES)
-            if (provider == "cloudflare") {
-                ModelPicker("Cloudflare model", cfModel,
+                when (provider) {
+                    "opencode" -> OC_TOOL_CATEGORIES
+                    "nvidia" -> NV_TOOL_CATEGORIES
+                    else -> CF_TOOL_CATEGORIES
+                })
+            when (provider) {
+                "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
                     { cfModel = it; prefs.put("tools_cf_model", it) },
                     modelsFor(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
-            } else {
-                ModelPicker("OpenCode model", ocModel,
+                "nvidia" -> ModelPicker("NVIDIA model", nvModel,
+                    { nvModel = it; prefs.put("tools_nv_model", it) },
+                    modelsFor(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                else -> ModelPicker("OpenCode model", ocModel,
                     { ocModel = it; prefs.put("tools_oc_model", it) },
                     modelsFor(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
             }
