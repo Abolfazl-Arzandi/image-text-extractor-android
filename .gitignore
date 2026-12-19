@@ -1,9 +1,14 @@
-# Secrets — never commit API keys (desktop app config files)
+# Secrets - never commit API keys or config files
 config.json
 cloudflare_config.json
 opencode_config.json
 settings.json
 app.log
+
+# Desktop app files (kept local; this repository ships the Android app)
+app.py
+requirements.txt
+run.bat
 
 # Python caches
 __pycache__/
