@@ -104,6 +104,19 @@ fun ProviderToggle(
 
 private val ColorBlack = androidx.compose.ui.graphics.Color.Black
 
+/** Built-in provider options plus every user-added custom provider, so a
+ *  custom provider appears in each section's switch exactly like Cloudflare,
+ *  NVIDIA or OpenCode. */
+fun providerToggleOptions(
+    prefs: Prefs,
+    builtins: List<Pair<String, String>>,
+): List<Pair<String, String>> =
+    builtins + prefs.customProviders().map { customProviderKey(it.id) to it.name }
+
+/** The custom provider record for a section's current provider key, if any. */
+fun customProviderFor(prefs: Prefs, providerKey: String): CustomProvider? =
+    customIdFromKey(providerKey)?.let { prefs.customProvider(it) }
+
 /** The single green action on a screen — everything else stays neutral. */
 @Composable
 fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {

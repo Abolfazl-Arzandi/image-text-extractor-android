@@ -58,6 +58,7 @@ fun ChatScreen(prefs: Prefs) {
     var ocModel by remember { mutableStateOf(prefs.get("oc_chat_model", "big-pickle")) }
     var nvModel by remember { mutableStateOf(prefs.get("chat_nv_model", NVIDIA_CHAT_MODELS[0])) }
     var nvModels by remember { mutableStateOf(NVIDIA_CHAT_MODELS) }
+    var custModel by remember { mutableStateOf(prefs.get("chat_custom_model", "")) }
     var system by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
@@ -78,7 +79,13 @@ fun ChatScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "nvidia") {
+                val custom = customProviderFor(prefs, provider)
+                if (custom != null) {
+                    val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                    prefs.upsertCustomProvider(custom.copy(models = ids))
+                    status = "Loaded ${ids.size} models from ${custom.name}"
+                    LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                } else if (provider == "nvidia") {
                     if (prefs.nvidiaKey.isBlank()) {
                         status = "Enter the NVIDIA key in Settings first."; return@launch
                     }
@@ -104,9 +111,11 @@ fun ChatScreen(prefs: Prefs) {
     fun send() {
         if (message.isBlank()) { status = "Write your message first."; return }
         busy = true
-        val model = when (provider) {
-            "cloudflare" -> cfModel
-            "nvidia" -> nvModel
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            provider == "cloudflare" -> cfModel
+            provider == "nvidia" -> nvModel
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
             else -> ocModel
         }
         status = "Sending…"
@@ -114,7 +123,15 @@ fun ChatScreen(prefs: Prefs) {
         scope.launch {
             try {
                 val reply = withContext(Dispatchers.IO) {
-                    if (provider == "nvidia") {
+                    if (customProvider != null) {
+                        if (model.isBlank()) throw RuntimeException(
+                            "No model configured for ${customProvider.name}. Add model IDs in the Settings tab.")
+                        val bytes = imageUri?.let { uri ->
+                            bitmapToBytes(decodeBitmapDownscaled(context, uri, 1280),
+                                android.graphics.Bitmap.CompressFormat.JPEG, 88)
+                        }
+                        customChat(customProvider, model, message, system, bytes)
+                    } else if (provider == "nvidia") {
                         if (prefs.nvidiaKey.isBlank()) throw RuntimeException(
                             "NVIDIA API key missing — add it in the Settings tab.")
                         val dataUrl = imageUri?.let { uri ->
@@ -157,18 +174,28 @@ fun ChatScreen(prefs: Prefs) {
     ScreenColumn("Chat", "Talk to a Cloudflare, OpenCode or NVIDIA language model") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf(
-                    "cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA"),
+                options = providerToggleOptions(
+                    prefs,
+                    listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA")),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("chat_provider", it) },
             )
-            when (provider) {
-                "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
+            val custom = customProviderFor(prefs, provider)
+            when {
+                provider == "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
                     { cfModel = it; prefs.put("chat_cf_model", it) },
                     CF_CHAT_MODELS, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-                "nvidia" -> ModelPicker("NVIDIA model", nvModel,
+                provider == "nvidia" -> ModelPicker("NVIDIA model", nvModel,
                     { nvModel = it; prefs.put("chat_nv_model", it) },
                     nvModels, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                custom != null -> {
+                    ModelPicker("${custom.name} model", custModel,
+                        { custModel = it; prefs.put("chat_custom_model", it) },
+                        custom.models, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    if (custom.models.isEmpty()) {
+                        HintText("No models saved for this provider yet — add them in Settings or tap Load models.")
+                    }
+                }
                 else -> ModelPicker("OpenCode model", ocModel,
                     { ocModel = it; prefs.put("oc_chat_model", it) },
                     ocChatIds(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
@@ -229,6 +256,7 @@ fun ToolsScreen(prefs: Prefs) {
     var ocModel by remember { mutableStateOf(prefs.get("tools_oc_model", "text-embedding-3-small")) }
     var nvModel by remember { mutableStateOf(prefs.get("tools_nv_model", NVIDIA_CHAT_MODELS[0])) }
     var nvModels by remember { mutableStateOf(NVIDIA_CHAT_MODELS) }
+    var custModel by remember { mutableStateOf(prefs.get("tools_custom_model", "")) }
     var input by remember { mutableStateOf("") }
     var sourceLang by remember { mutableStateOf("en") }
     var targetLang by remember { mutableStateOf("es") }
@@ -237,8 +265,20 @@ fun ToolsScreen(prefs: Prefs) {
     var busy by remember { mutableStateOf(false) }
     var loadingModels by remember { mutableStateOf(false) }
 
+    fun customCategories(cp: CustomProvider?): List<String> {
+        if (cp == null) return OC_TOOL_CATEGORIES
+        return if (cp.protocol == "anthropic") {
+            listOf("Translation", "Moderation", "Decision / Extraction")
+        } else {
+            OC_TOOL_CATEGORIES
+        }
+    }
+
     fun modelsFor(): List<String> {
-        return if (provider == "nvidia") {
+        val custom = customProviderFor(prefs, provider)
+        return if (custom != null) {
+            custom.models
+        } else if (provider == "nvidia") {
             nvModels
         } else if (provider == "opencode") {
             val type = when (category) {
@@ -262,7 +302,14 @@ fun ToolsScreen(prefs: Prefs) {
     }
 
     fun hintFor(): String {
-        return if (provider == "nvidia") when (category) {
+        val custom = customProviderFor(prefs, provider)
+        return if (custom != null) when (category) {
+            "Embeddings" -> "Enter one text. The result is the embedding size and first values."
+            "Translation" -> "Enter text, then set source and target language codes (en, es, fa, …)."
+            "Moderation" -> "Enter a user message; the provider's chat model classifies it."
+            "Decision / Extraction" -> "Describe the task and include the content; the chat model answers as JSON."
+            else -> ""
+        } else if (provider == "nvidia") when (category) {
             "Translation" -> "Enter text, then set source and target language codes (en, es, fa, …)."
             "Moderation" -> "Enter a user message; an NVIDIA chat model classifies it."
             "Decision / Extraction" -> "Describe the task and include the content; an NVIDIA chat model answers as JSON."
@@ -287,7 +334,13 @@ fun ToolsScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "nvidia") {
+                val custom = customProviderFor(prefs, provider)
+                if (custom != null) {
+                    val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                    prefs.upsertCustomProvider(custom.copy(models = ids))
+                    status = "Loaded ${ids.size} models from ${custom.name}"
+                    LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                } else if (provider == "nvidia") {
                     if (prefs.nvidiaKey.isBlank()) {
                         status = "Enter the NVIDIA key in Settings first."; return@launch
                     }
@@ -313,9 +366,11 @@ fun ToolsScreen(prefs: Prefs) {
     fun run() {
         if (input.isBlank()) { status = "Enter input text first."; return }
         busy = true
-        val model = when (provider) {
-            "cloudflare" -> cfModel
-            "nvidia" -> nvModel
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            provider == "cloudflare" -> cfModel
+            provider == "nvidia" -> nvModel
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
             else -> ocModel
         }
         status = "Running…"
@@ -323,7 +378,36 @@ fun ToolsScreen(prefs: Prefs) {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    if (provider == "nvidia") {
+                    if (customProvider != null) {
+                        if (model.isBlank()) throw RuntimeException(
+                            "No model configured for ${customProvider.name}. Add model IDs in the Settings tab.")
+                        when (category) {
+                            "Embeddings" -> customEmbed(customProvider, model, input)
+                            "Translation" -> {
+                                val reply = customChat(
+                                    customProvider, model,
+                                    "Translate the following text from ${sourceLang.ifBlank { "en" }} " +
+                                        "to ${targetLang.ifBlank { "es" }}. Output only the translation:\n\n$input")
+                                JSONObject().put("translation", reply)
+                                    .put("source", sourceLang).put("target", targetLang)
+                                    .put("model", model).toString(2)
+                            }
+                            "Moderation" -> {
+                                val reply = customChat(
+                                    customProvider, model,
+                                    "Classify the following user message for moderation. " +
+                                        "Answer with a JSON object like " +
+                                        "{\"allowed\": true/false, \"category\": \"...\", \"reason\": \"...\"} only:\n\n$input")
+                                JSONObject().put("moderation", reply).put("model", model).toString(2)
+                            }
+                            else -> {
+                                val reply = customChat(
+                                    customProvider, model,
+                                    "Complete the following task. Answer with a JSON object only:\n\n$input")
+                                JSONObject().put("decision", reply).put("model", model).toString(2)
+                            }
+                        }
+                    } else if (provider == "nvidia") {
                         if (prefs.nvidiaKey.isBlank()) throw RuntimeException(
                             "NVIDIA API key missing — add it in the Settings tab.")
                         val key = prefs.nvidiaKey
@@ -416,31 +500,42 @@ fun ToolsScreen(prefs: Prefs) {
     ScreenColumn("Text tools", "Embeddings, translation, moderation, reranking and more") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf(
-                    "cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA"),
+                options = providerToggleOptions(
+                    prefs,
+                    listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA")),
                 selected = provider,
                 onSelect = {
                     provider = it
                     prefs.put("tools_provider", it)
-                    if (it == "opencode" && category !in OC_TOOL_CATEGORIES) category = "Embeddings"
-                    if (it == "nvidia" && category !in NV_TOOL_CATEGORIES) category = "Translation"
-                    if (it == "cloudflare" && category !in CF_TOOL_CATEGORIES) category = "Embeddings"
+                    val cp = customProviderFor(prefs, it)
+                    val allowed = when {
+                        cp != null -> customCategories(cp)
+                        it == "opencode" -> OC_TOOL_CATEGORIES
+                        it == "nvidia" -> NV_TOOL_CATEGORIES
+                        else -> CF_TOOL_CATEGORIES
+                    }
+                    if (category !in allowed) category = allowed.first()
                     prefs.put("tools_category", category)
                 },
             )
+            val customForPicker = customProviderFor(prefs, provider)
             ModelPicker("Category", category,
                 { category = it; prefs.put("tools_category", it) },
-                when (provider) {
-                    "opencode" -> OC_TOOL_CATEGORIES
-                    "nvidia" -> NV_TOOL_CATEGORIES
+                when {
+                    customForPicker != null -> customCategories(customForPicker)
+                    provider == "opencode" -> OC_TOOL_CATEGORIES
+                    provider == "nvidia" -> NV_TOOL_CATEGORIES
                     else -> CF_TOOL_CATEGORIES
                 })
-            when (provider) {
-                "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
+            when {
+                provider == "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
                     { cfModel = it; prefs.put("tools_cf_model", it) },
                     modelsFor(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
-                "nvidia" -> ModelPicker("NVIDIA model", nvModel,
+                provider == "nvidia" -> ModelPicker("NVIDIA model", nvModel,
                     { nvModel = it; prefs.put("tools_nv_model", it) },
+                    modelsFor(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                customForPicker != null -> ModelPicker("${customForPicker.name} model", custModel,
+                    { custModel = it; prefs.put("tools_custom_model", it) },
                     modelsFor(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
                 else -> ModelPicker("OpenCode model", ocModel,
                     { ocModel = it; prefs.put("tools_oc_model", it) },
@@ -601,6 +696,14 @@ fun SettingsScreen(prefs: Prefs) {
     var cfToken by remember { mutableStateOf(prefs.cfToken) }
     var ocKey by remember { mutableStateOf(prefs.ocKey) }
     var status by remember { mutableStateOf("") }
+    var customList by remember { mutableStateOf(prefs.customProviders()) }
+    var cpName by remember { mutableStateOf("") }
+    var cpBase by remember { mutableStateOf("") }
+    var cpKey by remember { mutableStateOf("") }
+    var cpProtocol by remember { mutableStateOf("openai") }
+    var cpModels by remember { mutableStateOf("") }
+    var cpEditingId by remember { mutableStateOf<String?>(null) }
+    var cpFetching by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     LaunchedEffect(LogStore.lines.size) {
@@ -656,6 +759,110 @@ fun SettingsScreen(prefs: Prefs) {
                 prefs.ocKey = ocKey.trim()
                 status = "OpenCode key saved"
                 LogStore.log("OpenCode API key saved")
+            }
+        }
+
+        SectionCard("Custom providers") {
+            HintText("Add any OpenAI-compatible (base URL + /chat/completions) or Anthropic-compatible (base URL + /messages) API provider. It then shows up as a provider option in every section, like Cloudflare or NVIDIA.")
+            if (customList.isEmpty()) {
+                StatusText("No custom providers yet.")
+            }
+            customList.forEach { cp ->
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(1.dp, Palette.Border, RoundedCornerShape(14.dp))
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(cp.name, color = Palette.TextPrimary, fontSize = 15.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                            Text(
+                                "${if (cp.protocol == "anthropic") "Anthropic-compatible" else "OpenAI-compatible"} · ${cp.baseUrl}",
+                                color = Palette.TextMuted, fontSize = 12.sp,
+                            )
+                            Text(
+                                "${cp.models.size} model(s) saved",
+                                color = Palette.TextMuted, fontSize = 12.sp,
+                            )
+                        }
+                        TextButton(onClick = {
+                            cpEditingId = cp.id
+                            cpName = cp.name
+                            cpBase = cp.baseUrl
+                            cpKey = cp.apiKey
+                            cpProtocol = cp.protocol
+                            cpModels = cp.models.joinToString("\n")
+                            status = "Editing ${cp.name}"
+                        }) { Text("Edit", color = Palette.TextSecondary, fontSize = 13.sp) }
+                        TextButton(onClick = {
+                            prefs.deleteCustomProvider(cp.id)
+                            customList = prefs.customProviders()
+                            if (cpEditingId == cp.id) {
+                                cpEditingId = null; cpName = ""; cpBase = ""; cpKey = ""; cpModels = ""
+                            }
+                            status = "Deleted ${cp.name}"
+                            LogStore.log("Custom provider deleted: ${cp.name}")
+                        }) { Text("Delete", color = Palette.Danger, fontSize = 13.sp) }
+                    }
+                }
+            }
+            AppTextField(cpName, { cpName = it }, label = "Provider name (e.g. My OpenAI service)")
+            AppTextField(cpBase, { cpBase = it }, label = "Base URL (e.g. https://api.openai.com/v1)")
+            PasswordField(cpKey, { cpKey = it }, label = "API key")
+            ProviderToggle(
+                options = listOf("openai" to "OpenAI-compatible", "anthropic" to "Anthropic-compatible"),
+                selected = cpProtocol,
+                onSelect = { cpProtocol = it },
+            )
+            AppTextField(cpModels, { cpModels = it }, label = "Model IDs (one per line)",
+                placeholder = "gpt-4o-mini\nllama-3.1-8b-instruct", singleLine = false, minLines = 3)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SecondaryButton(if (cpFetching) "Fetching…" else "Fetch models", enabled = !cpFetching) {
+                    if (cpBase.isBlank() || cpKey.isBlank()) {
+                        status = "Enter the Base URL and API key first."
+                    } else {
+                        cpFetching = true
+                        scope.launch {
+                            try {
+                                val ids = fetchCustomModels(cpBase.trim(), cpKey.trim(), cpProtocol)
+                                cpModels = ids.joinToString("\n")
+                                status = "Fetched ${ids.size} models"
+                                LogStore.log("Fetched ${ids.size} models from ${cpBase.trim()}")
+                            } catch (e: Exception) {
+                                status = "Could not fetch models: ${e.message}"
+                                LogStore.log("Fetching custom models failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
+                            } finally { cpFetching = false }
+                        }
+                    }
+                }
+                SecondaryButton("Clear form") {
+                    cpEditingId = null; cpName = ""; cpBase = ""; cpKey = ""
+                    cpProtocol = "openai"; cpModels = ""
+                }
+            }
+            PrimaryButton("Save provider") {
+                if (cpName.isBlank() || cpBase.isBlank() || cpKey.isBlank()) {
+                    status = "Name, Base URL and API key are all required."
+                } else {
+                    val models = cpModels.lines().map { it.trim().trim(',') }
+                        .filter { it.isNotEmpty() }
+                    val provider = CustomProvider(
+                        id = cpEditingId ?: "cp" + System.currentTimeMillis().toString(36),
+                        name = cpName.trim(),
+                        baseUrl = cpBase.trim().trimEnd('/'),
+                        apiKey = cpKey.trim(),
+                        protocol = cpProtocol,
+                        models = models,
+                    )
+                    prefs.upsertCustomProvider(provider)
+                    customList = prefs.customProviders()
+                    status = "Saved provider ${provider.name} — it now appears in every section's provider switch"
+                    LogStore.log("Custom provider saved: ${provider.name} ($cpProtocol, ${models.size} models)")
+                }
             }
         }
 

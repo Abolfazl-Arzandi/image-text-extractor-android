@@ -881,6 +881,233 @@ suspend fun ocGenerateVideo(
 private data class Quad(val a: String, val b: String, val c: JSONObject, val d: Set<String>)
 
 // ---------------------------------------------------------------------------
+// User-added custom providers (OpenAI-compatible or Anthropic-compatible)
+// ---------------------------------------------------------------------------
+
+private fun customBase(provider: CustomProvider): String =
+    provider.baseUrl.trim().trimEnd('/')
+
+suspend fun fetchCustomModels(baseUrl: String, apiKey: String, protocol: String): List<String> =
+    withContext(Dispatchers.IO) {
+        val base = baseUrl.trim().trimEnd('/')
+        val builder = Request.Builder().url("$base/models")
+        if (protocol == "anthropic") {
+            builder.header("x-api-key", apiKey)
+                .header("anthropic-version", "2023-06-01")
+        } else {
+            builder.header("Authorization", "Bearer $apiKey")
+        }
+        http.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) fail(resp, "Custom provider models")
+            val data = JSONObject(resp.body!!.string()).optJSONArray("data") ?: JSONArray()
+            (0 until data.length()).mapNotNull {
+                data.optJSONObject(it)?.optString("id")?.ifBlank { null }
+            }
+        }
+    }
+
+private fun anthropicHeaders(apiKey: String): Map<String, String> = mapOf(
+    "x-api-key" to apiKey,
+    "anthropic-version" to "2023-06-01",
+    "Content-Type" to "application/json",
+)
+
+suspend fun downloadBytes(url: String): ByteArray = withContext(Dispatchers.IO) {
+    http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+        if (!resp.isSuccessful) fail(resp, "Download")
+        resp.body!!.bytes()
+    }
+}
+
+suspend fun customChat(
+    provider: CustomProvider, model: String, prompt: String, system: String = "",
+    imageBytes: ByteArray? = null, imageMime: String = "image/jpeg",
+): String = withContext(Dispatchers.IO) {
+    val base = customBase(provider)
+    if (provider.protocol == "anthropic") {
+        val content: Any = if (imageBytes != null) {
+            JSONArray()
+                .put(JSONObject().put("type", "text").put("text", prompt))
+                .put(JSONObject().put("type", "image").put(
+                    "source", JSONObject()
+                        .put("type", "base64")
+                        .put("media_type", imageMime)
+                        .put("data", Base64.encodeToString(imageBytes, Base64.NO_WRAP))))
+        } else prompt
+        val payload = JSONObject()
+            .put("model", model)
+            .put("max_tokens", 4096)
+            .put("messages", JSONArray().put(
+                JSONObject().put("role", "user").put("content", content)))
+        if (system.isNotBlank()) payload.put("system", system)
+        val builder = Request.Builder().url("$base/messages").post(payload.body())
+        anthropicHeaders(provider.apiKey).forEach { (k, v) -> builder.header(k, v) }
+        http.newCall(builder.build()).execute().use { resp ->
+            if (!resp.isSuccessful) fail(resp, "Custom provider (Anthropic)")
+            val contentArr = JSONObject(resp.body!!.string()).optJSONArray("content") ?: JSONArray()
+            val texts = mutableListOf<String>()
+            for (i in 0 until contentArr.length()) {
+                val part = contentArr.optJSONObject(i) ?: continue
+                if (part.optString("type") == "text") texts.add(part.optString("text"))
+            }
+            texts.joinToString("\n").trim()
+        }
+    } else {
+        val messages = JSONArray()
+        if (system.isNotBlank()) {
+            messages.put(JSONObject().put("role", "system").put("content", system))
+        }
+        val content: Any = if (imageBytes != null) {
+            JSONArray()
+                .put(JSONObject().put("type", "text").put("text", prompt))
+                .put(JSONObject().put("type", "image_url").put(
+                    "image_url", JSONObject().put("url", bytesToDataUrl(imageBytes, imageMime))))
+        } else prompt
+        messages.put(JSONObject().put("role", "user").put("content", content))
+        val payload = JSONObject().put("model", model).put("messages", messages)
+        val req = Request.Builder().url("$base/chat/completions")
+            .header("Authorization", "Bearer ${provider.apiKey}")
+            .post(payload.body()).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) fail(resp, "Custom provider (OpenAI)")
+            extractChatText(JSONObject(resp.body!!.string()))
+        }
+    }
+}
+
+suspend fun customGenerateImage(provider: CustomProvider, model: String, prompt: String): ByteArray =
+    withContext(Dispatchers.IO) {
+        if (provider.protocol == "anthropic") throw RuntimeException(
+            "Anthropic-compatible providers have no image generation endpoint. Use an OpenAI-compatible provider here.")
+        val payload = JSONObject().put("model", model).put("prompt", prompt).put("n", 1)
+        val req = Request.Builder().url("${customBase(provider)}/images/generations")
+            .header("Authorization", "Bearer ${provider.apiKey}").post(payload.body()).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) fail(resp, "Custom provider image")
+            val rows = JSONObject(resp.body!!.string()).optJSONArray("data") ?: JSONArray()
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                val b64 = row.optString("b64_json")
+                if (b64.isNotBlank()) return@withContext Base64.decode(b64, Base64.DEFAULT)
+                val url = row.optString("url")
+                if (url.isNotBlank()) {
+                    http.newCall(Request.Builder().url(url).build()).execute().use { got ->
+                        if (got.isSuccessful) return@withContext got.body!!.bytes()
+                    }
+                }
+            }
+            throw RuntimeException("Image response carried no image bytes.")
+        }
+    }
+
+suspend fun customTts(provider: CustomProvider, model: String, text: String, voice: String = ""): ByteArray =
+    withContext(Dispatchers.IO) {
+        if (provider.protocol == "anthropic") throw RuntimeException(
+            "Anthropic-compatible providers have no speech endpoint. Use an OpenAI-compatible provider here.")
+        val payload = JSONObject().put("model", model).put("input", text).put("response_format", "mp3")
+        if (voice.isNotBlank()) payload.put("voice", voice)
+        val req = Request.Builder().url("${customBase(provider)}/audio/speech")
+            .header("Authorization", "Bearer ${provider.apiKey}").post(payload.body()).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) fail(resp, "Custom provider TTS")
+            resp.body?.bytes() ?: ByteArray(0)
+        }
+    }
+
+suspend fun customTranscribe(
+    provider: CustomProvider, model: String, audio: ByteArray,
+    filename: String, mime: String,
+): String = withContext(Dispatchers.IO) {
+    if (provider.protocol == "anthropic") throw RuntimeException(
+        "Anthropic-compatible providers have no transcription endpoint. Use an OpenAI-compatible provider here.")
+    val body = MultipartBody.Builder().setType(MultipartBody.FORM)
+        .addFormDataPart("model", model)
+        .addFormDataPart("file", filename, audio.toRequestBody(mime.toMediaType()))
+        .build()
+    val req = Request.Builder().url("${customBase(provider)}/audio/transcriptions")
+        .header("Authorization", "Bearer ${provider.apiKey}").post(body).build()
+    http.newCall(req).execute().use { resp ->
+        if (!resp.isSuccessful) fail(resp, "Custom provider transcription")
+        val data = JSONObject(resp.body!!.string())
+        data.optString("text").trim().ifBlank { data.toString(2).take(3000) }
+    }
+}
+
+suspend fun customEmbed(provider: CustomProvider, model: String, text: String): String =
+    withContext(Dispatchers.IO) {
+        if (provider.protocol == "anthropic") throw RuntimeException(
+            "Anthropic-compatible providers have no embeddings endpoint. Use an OpenAI-compatible provider here.")
+        val payload = JSONObject().put("model", model).put("input", text)
+        val req = Request.Builder().url("${customBase(provider)}/embeddings")
+            .header("Authorization", "Bearer ${provider.apiKey}").post(payload.body()).build()
+        http.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) fail(resp, "Custom provider embeddings")
+            val data = JSONObject(resp.body!!.string())
+            val vector = data.optJSONArray("data")?.optJSONObject(0)?.optJSONArray("embedding")
+            val preview = JSONArray()
+            for (i in 0 until minOf(vector?.length() ?: 0, 10)) preview.put(vector!!.optDouble(i))
+            JSONObject()
+                .put("model", model)
+                .put("dimensions", vector?.length() ?: 0)
+                .put("embedding_preview", preview)
+                .put("usage", data.optJSONObject("usage") ?: JSONObject.NULL)
+                .toString(2)
+        }
+    }
+
+suspend fun customGenerateVideo(
+    provider: CustomProvider, model: String, prompt: String,
+    progress: (String) -> Unit,
+): ByteArray {
+    if (provider.protocol == "anthropic") throw RuntimeException(
+        "Anthropic-compatible providers have no video endpoint. Use an OpenAI-compatible provider here.")
+    val base = customBase(provider)
+    val createReq = Request.Builder().url("$base/videos")
+        .header("Authorization", "Bearer ${provider.apiKey}")
+        .post(JSONObject().put("model", model).put("prompt", prompt).body()).build()
+    val created = withContext(Dispatchers.IO) {
+        http.newCall(createReq).execute().use { resp ->
+            if (!resp.isSuccessful) fail(resp, "Custom provider video")
+            JSONObject(resp.body!!.string())
+        }
+    }
+    val jobId = created.optString("id").ifBlank { created.optString("request_id") }
+    if (jobId.isBlank()) throw RuntimeException("Video create returned no job id:\n${created.toString().take(800)}")
+    progress("Video job $jobId started — waiting…")
+    repeat(120) {
+        delay(5000)
+        val pollReq = Request.Builder().url("$base/videos/$jobId")
+            .header("Authorization", "Bearer ${provider.apiKey}").build()
+        val job = withContext(Dispatchers.IO) {
+            http.newCall(pollReq).execute().use { resp ->
+                if (resp.code == 404) null else {
+                    if (!resp.isSuccessful) fail(resp, "Custom provider video")
+                    JSONObject(resp.body!!.string())
+                }
+            }
+        } ?: return@repeat
+        val status = job.optString("status").lowercase()
+        progress("Video job $jobId: $status")
+        if (status == "completed" || status == "done") {
+            val fileBytes = withContext(Dispatchers.IO) {
+                val contentReq = Request.Builder().url("$base/videos/$jobId/content")
+                    .header("Authorization", "Bearer ${provider.apiKey}").build()
+                http.newCall(contentReq).execute().use { got ->
+                    if (!got.isSuccessful) throw RuntimeException(
+                        "Downloading the finished video failed (${got.code}).")
+                    got.body!!.bytes()
+                }
+            }
+            return fileBytes
+        }
+        if (status in setOf("failed", "cancelled", "expired")) {
+            throw RuntimeException("Video job failed ($status): ${job.opt("error") ?: "no detail given"}")
+        }
+    }
+    throw RuntimeException("Video job timed out after 10 minutes of polling.")
+}
+
+// ---------------------------------------------------------------------------
 // Jev decisions (System One, via the OpenCode inference API)
 // ---------------------------------------------------------------------------
 

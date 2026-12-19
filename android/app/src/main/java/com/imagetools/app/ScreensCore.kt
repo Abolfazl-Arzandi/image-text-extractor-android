@@ -49,6 +49,7 @@ fun ExtractScreen(prefs: Prefs) {
     var nvidiaModel by remember { mutableStateOf(prefs.get("extract_nv_model", NVIDIA_DEFAULT_MODEL).ifBlank { NVIDIA_DEFAULT_MODEL }) }
     var cfModel by remember { mutableStateOf(prefs.get("extract_cf_model", CF_VISION_MODELS[0])) }
     var ocModel by remember { mutableStateOf(prefs.get("extract_oc_model", "nemotron-3.5-super-vl-free")) }
+    var custModel by remember { mutableStateOf(prefs.get("extract_custom_model", "")) }
     var nvidiaModels by remember { mutableStateOf(NVIDIA_VISION_MODELS) }
     var cfModels by remember { mutableStateOf(CF_VISION_MODELS) }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
@@ -121,9 +122,16 @@ fun ExtractScreen(prefs: Prefs) {
                         LogStore.log("Loaded ${cfModels.size} Cloudflare vision models")
                     }
                     else -> {
-                        val models = fetchOcModels(prefs.ocKey)
-                        OcCatalog.models = models
-                        LogStore.log("Loaded ${models.size} OpenCode models")
+                        val custom = customProviderFor(prefs, provider)
+                        if (custom != null) {
+                            val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                            prefs.upsertCustomProvider(custom.copy(models = ids))
+                            LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                        } else {
+                            val models = fetchOcModels(prefs.ocKey)
+                            OcCatalog.models = models
+                            LogStore.log("Loaded ${models.size} OpenCode models")
+                        }
                     }
                 }
                 status = "Models loaded"
@@ -143,9 +151,11 @@ fun ExtractScreen(prefs: Prefs) {
             return
         }
         busy = true
-        val model = when (provider) {
-            "nvidia" -> nvidiaModel
-            "cloudflare" -> cfModel
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            provider == "nvidia" -> nvidiaModel
+            provider == "cloudflare" -> cfModel
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
             else -> ocModel
         }
         status = "Extracting…"
@@ -153,8 +163,38 @@ fun ExtractScreen(prefs: Prefs) {
         scope.launch {
             try {
                 val result = withContext(Dispatchers.IO) {
-                    when (provider) {
-                        "cloudflare" -> {
+                    when {
+                        customProvider != null -> {
+                            if (model.isBlank()) throw RuntimeException(
+                                "No model configured for ${customProvider.name}. Add model IDs in the Settings tab.")
+                            if (pdfUri != null) {
+                                val sb = StringBuilder()
+                                forEachPdfPage(context, pdfUri!!) { bmp, page, total ->
+                                    withContext(Dispatchers.Main) { status = "Extracting page $page of $total…" }
+                                    val bytes = bitmapToBytes(bmp, android.graphics.Bitmap.CompressFormat.PNG)
+                                    val text = runCatching {
+                                        customChat(customProvider, model, OCR_PROMPT,
+                                            imageBytes = bytes, imageMime = "image/png")
+                                    }.getOrElse { "[Page $page could not be extracted: ${it.message}]" }
+                                    withContext(Dispatchers.Main) {
+                                        if (sb.isNotEmpty()) sb.append("\n\n")
+                                        sb.append("--- Page $page ---\n").append(text)
+                                        output = sb.toString()
+                                    }
+                                }
+                                sb.toString()
+                            } else {
+                                val bytes = when {
+                                    hasUrl -> downloadBytes(urlText.trim())
+                                    imageUri != null -> bitmapToBytes(
+                                        decodeBitmapDownscaled(context, imageUri!!, 1600),
+                                        android.graphics.Bitmap.CompressFormat.JPEG, 88)
+                                    else -> throw RuntimeException("No image selected.")
+                                }
+                                customChat(customProvider, model, OCR_PROMPT, imageBytes = bytes)
+                            }
+                        }
+                        provider == "cloudflare" -> {
                             val acc = prefs.cfAccount; val tok = prefs.cfToken
                             if (acc.isBlank() || tok.isBlank()) throw RuntimeException(
                                 "Cloudflare Account ID/token missing — add them in the Settings tab.")
@@ -185,7 +225,7 @@ fun ExtractScreen(prefs: Prefs) {
                                 cfVision(acc, tok, model, bytes, OCR_PROMPT)
                             }
                         }
-                        "opencode" -> {
+                        provider == "opencode" -> {
                             val key = prefs.ocKey
                             if (key.isBlank()) throw RuntimeException(
                                 "OpenCode API key missing — add it in the Settings tab.")
@@ -272,17 +312,28 @@ fun ExtractScreen(prefs: Prefs) {
     ScreenColumn("Extract text", "Text from an image, or page by page from a PDF") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("nvidia" to "NVIDIA", "cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = providerToggleOptions(
+                    prefs,
+                    listOf("nvidia" to "NVIDIA", "cloudflare" to "Cloudflare", "opencode" to "OpenCode")),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("extract_provider", it) },
             )
-            when (provider) {
-                "nvidia" -> ModelPicker("NVIDIA vision model", nvidiaModel,
+            val custom = customProviderFor(prefs, provider)
+            when {
+                provider == "nvidia" -> ModelPicker("NVIDIA vision model", nvidiaModel,
                     { nvidiaModel = it; prefs.put("extract_nv_model", it) },
                     nvidiaModels, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-                "cloudflare" -> ModelPicker("Cloudflare vision model", cfModel,
+                provider == "cloudflare" -> ModelPicker("Cloudflare vision model", cfModel,
                     { cfModel = it; prefs.put("extract_cf_model", it) },
                     cfModels, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                custom != null -> {
+                    ModelPicker("${custom.name} model", custModel,
+                        { custModel = it; prefs.put("extract_custom_model", it) },
+                        custom.models, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    if (custom.models.isEmpty()) {
+                        HintText("No models saved for this provider yet — add them in Settings or tap Load models.")
+                    }
+                }
                 else -> ModelPicker("OpenCode vision model", ocModel,
                     { ocModel = it; prefs.put("extract_oc_model", it) },
                     ocVisionIds(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
@@ -335,6 +386,7 @@ fun GenerateScreen(prefs: Prefs) {
     var provider by remember { mutableStateOf(prefs.get("gen_provider", "cloudflare")) }
     var cfModel by remember { mutableStateOf(prefs.get("gen_cf_model", "@cf/black-forest-labs/flux-1-schnell")) }
     var ocModel by remember { mutableStateOf(prefs.get("gen_oc_model", "gpt-image-2.5-sunburst")) }
+    var custModel by remember { mutableStateOf(prefs.get("gen_custom_model", "")) }
     var cfModels by remember { mutableStateOf(CF_IMAGE_MODELS) }
     var prompt by remember { mutableStateOf("") }
     var negative by remember { mutableStateOf("") }
@@ -365,7 +417,13 @@ fun GenerateScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "cloudflare") {
+                val custom = customProviderFor(prefs, provider)
+                if (custom != null) {
+                    val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                    prefs.upsertCustomProvider(custom.copy(models = ids))
+                    status = "Loaded ${ids.size} models from ${custom.name}"
+                    LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                } else if (provider == "cloudflare") {
                     if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) {
                         status = "Enter Cloudflare Account ID + token in Settings first."; return@launch
                     }
@@ -387,12 +445,21 @@ fun GenerateScreen(prefs: Prefs) {
         if (prompt.isBlank()) { status = "Write a prompt first."; return }
         busy = true
         status = "Generating…"
-        val model = if (provider == "cloudflare") cfModel else ocModel
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            provider == "cloudflare" -> cfModel
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
+            else -> ocModel
+        }
         LogStore.log("Image generation started: provider=$provider model=$model")
         scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) {
-                    if (provider == "cloudflare") {
+                    if (customProvider != null) {
+                        if (model.isBlank()) throw RuntimeException(
+                            "No model configured for ${customProvider.name}. Add model IDs in the Settings tab.")
+                        customGenerateImage(customProvider, model, prompt)
+                    } else if (provider == "cloudflare") {
                         val acc = prefs.cfAccount; val tok = prefs.cfToken
                         if (acc.isBlank() || tok.isBlank()) throw RuntimeException(
                             "Cloudflare Account ID/token missing — add them in the Settings tab.")
@@ -428,20 +495,33 @@ fun GenerateScreen(prefs: Prefs) {
     ScreenColumn("Generate image", "Creates an image from a text prompt") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = providerToggleOptions(
+                    prefs, listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode")),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("gen_provider", it) },
             )
-            if (provider == "cloudflare") {
-                ModelPicker("Cloudflare model", cfModel,
+            val custom = customProviderFor(prefs, provider)
+            when {
+                provider == "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
                     { cfModel = it; prefs.put("gen_cf_model", it) },
                     cfModels, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-            } else {
-                ModelPicker("OpenCode image model", ocModel,
-                    { ocModel = it; prefs.put("gen_oc_model", it) },
-                    ocModelsOfType("image").map { it.id },
-                    onLoadModels = { loadModels() }, loadingModels = loadingModels)
-                HintText("Only the prompt is used with OpenCode; size/steps below are Cloudflare-only.")
+                custom != null -> {
+                    ModelPicker("${custom.name} image model", custModel,
+                        { custModel = it; prefs.put("gen_custom_model", it) },
+                        custom.models, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    if (custom.protocol == "anthropic") {
+                        HintText("Anthropic-compatible providers have no image endpoint — generation will fail; use an OpenAI-compatible provider.")
+                    } else if (custom.models.isEmpty()) {
+                        HintText("No models saved for this provider yet — add them in Settings or tap Load models.")
+                    }
+                }
+                else -> {
+                    ModelPicker("OpenCode image model", ocModel,
+                        { ocModel = it; prefs.put("gen_oc_model", it) },
+                        ocModelsOfType("image").map { it.id },
+                        onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    HintText("Only the prompt is used with OpenCode; size/steps below are Cloudflare-only.")
+                }
             }
         }
 

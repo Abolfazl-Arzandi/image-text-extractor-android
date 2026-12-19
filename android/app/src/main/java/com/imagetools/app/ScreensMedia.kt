@@ -33,6 +33,7 @@ fun VideoScreen(prefs: Prefs) {
     val scope = rememberCoroutineScope()
     var provider by remember { mutableStateOf(prefs.get("video_provider", "opencode")) }
     var ocModel by remember { mutableStateOf(prefs.get("video_oc_model", "grok-imagine-video-1.5")) }
+    var custModel by remember { mutableStateOf(prefs.get("video_custom_model", "")) }
     var prompt by remember { mutableStateOf("") }
     var videoBytes by remember { mutableStateOf<ByteArray?>(null) }
     var info by remember { mutableStateOf("No video generated yet") }
@@ -56,9 +57,17 @@ fun VideoScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                OcCatalog.models = fetchOcModels(prefs.ocKey)
-                status = "Models loaded"
-                LogStore.log("Loaded ${OcCatalog.models.size} OpenCode models")
+                val custom = customProviderFor(prefs, provider)
+                if (custom != null) {
+                    val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                    prefs.upsertCustomProvider(custom.copy(models = ids))
+                    status = "Loaded ${ids.size} models from ${custom.name}"
+                    LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                } else {
+                    OcCatalog.models = fetchOcModels(prefs.ocKey)
+                    status = "Models loaded"
+                    LogStore.log("Loaded ${OcCatalog.models.size} OpenCode models")
+                }
             } catch (e: Exception) {
                 status = "Could not load models: ${e.message}"
                 LogStore.log("Model load failed: ${e.message?.lineSequence()?.firstOrNull()}", "ERROR")
@@ -72,15 +81,28 @@ fun VideoScreen(prefs: Prefs) {
             return
         }
         if (prompt.isBlank()) { status = "Write a prompt first."; return }
-        val key = prefs.ocKey
-        if (key.isBlank()) { status = "Add the OpenCode API key in the Settings tab first."; return }
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
+            else -> ocModel
+        }
+        if (customProvider == null && prefs.ocKey.isBlank()) {
+            status = "Add the OpenCode API key in the Settings tab first."; return
+        }
+        if (customProvider != null && model.isBlank()) {
+            status = "No model configured for ${customProvider.name}. Add model IDs in the Settings tab."; return
+        }
         busy = true
         status = "Creating the video job…"
-        LogStore.log("Video generation started: provider=opencode model=$ocModel")
+        LogStore.log("Video generation started: provider=$provider model=$model")
         scope.launch {
             try {
-                val bytes = ocGenerateVideo(key, ocModel, prompt, ocInfo(ocModel)) { msg ->
-                    status = msg
+                val bytes = if (customProvider != null) {
+                    customGenerateVideo(customProvider, model, prompt) { msg -> status = msg }
+                } else {
+                    ocGenerateVideo(prefs.ocKey, model, prompt, ocInfo(model)) { msg ->
+                        status = msg
+                    }
                 }
                 videoBytes = bytes
                 info = "${bytes.size} bytes · MP4"
@@ -96,18 +118,27 @@ fun VideoScreen(prefs: Prefs) {
     ScreenColumn("Generate video", "Text-to-video — OpenCode jobs are created, polled and downloaded here") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = providerToggleOptions(
+                    prefs, listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode")),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("video_provider", it) },
             )
-            if (provider == "cloudflare") {
-                HintText("No video generation model is available in the Cloudflare category list — Workers AI offers text-to-image only here.")
-            } else {
-                ModelPicker("OpenCode video model", ocModel,
-                    { ocModel = it; prefs.put("video_oc_model", it) },
-                    ocModelsOfType("video").map { it.id },
-                    onLoadModels = { loadModels() }, loadingModels = loadingModels)
-                HintText("Paid async jobs: this can take a few minutes. Progress shows below while polling.")
+            val custom = customProviderFor(prefs, provider)
+            when {
+                provider == "cloudflare" -> HintText("No video generation model is available in the Cloudflare category list — Workers AI offers text-to-image only here.")
+                custom != null -> {
+                    ModelPicker("${custom.name} video model", custModel,
+                        { custModel = it; prefs.put("video_custom_model", it) },
+                        custom.models, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    HintText("Uses the OpenAI-compatible Videos API (create + poll). Anthropic-compatible providers have no video endpoint.")
+                }
+                else -> {
+                    ModelPicker("OpenCode video model", ocModel,
+                        { ocModel = it; prefs.put("video_oc_model", it) },
+                        ocModelsOfType("video").map { it.id },
+                        onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    HintText("Paid async jobs: this can take a few minutes. Progress shows below while polling.")
+                }
             }
         }
         SectionCard("Prompt") {
@@ -136,6 +167,7 @@ fun TtsScreen(prefs: Prefs) {
     var provider by remember { mutableStateOf(prefs.get("tts_provider", "cloudflare")) }
     var cfModel by remember { mutableStateOf(prefs.get("tts_cf_model", CF_TTS_MODELS[0])) }
     var ocModel by remember { mutableStateOf(prefs.get("tts_oc_model", "grok-voice-tts-1.0")) }
+    var custModel by remember { mutableStateOf(prefs.get("tts_custom_model", "")) }
     var voice by remember { mutableStateOf("") }
     var text by remember { mutableStateOf("") }
     var audioBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -160,7 +192,13 @@ fun TtsScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "cloudflare") {
+                val custom = customProviderFor(prefs, provider)
+                if (custom != null) {
+                    val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                    prefs.upsertCustomProvider(custom.copy(models = ids))
+                    status = "Loaded ${ids.size} models from ${custom.name}"
+                    LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                } else if (provider == "cloudflare") {
                     if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) {
                         status = "Enter Cloudflare Account ID + token in Settings first."; return@launch
                     }
@@ -180,12 +218,21 @@ fun TtsScreen(prefs: Prefs) {
         if (text.isBlank()) { status = "Write the text you want to speak first."; return }
         busy = true
         status = "Generating speech…"
-        val model = if (provider == "cloudflare") cfModel else ocModel
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            provider == "cloudflare" -> cfModel
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
+            else -> ocModel
+        }
         LogStore.log("Text-to-speech started: provider=$provider model=$model")
         scope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) {
-                    if (provider == "cloudflare") {
+                    if (customProvider != null) {
+                        if (model.isBlank()) throw RuntimeException(
+                            "No model configured for ${customProvider.name}. Add model IDs in the Settings tab.")
+                        customTts(customProvider, model, text, voice)
+                    } else if (provider == "cloudflare") {
                         if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) throw RuntimeException(
                             "Cloudflare Account ID/token missing — add them in the Settings tab.")
                         cfTts(prefs.cfAccount, prefs.cfToken, model, text)
@@ -210,20 +257,29 @@ fun TtsScreen(prefs: Prefs) {
     ScreenColumn("Text to speech", "Turns written text into spoken audio") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = providerToggleOptions(
+                    prefs, listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode")),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("tts_provider", it) },
             )
-            if (provider == "cloudflare") {
-                ModelPicker("Cloudflare model", cfModel,
+            val custom = customProviderFor(prefs, provider)
+            when {
+                provider == "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
                     { cfModel = it; prefs.put("tts_cf_model", it) },
                     CF_TTS_MODELS, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-            } else {
-                ModelPicker("OpenCode speech model", ocModel,
-                    { ocModel = it; prefs.put("tts_oc_model", it) },
-                    ocModelsOfType("speech").map { it.id },
-                    onLoadModels = { loadModels() }, loadingModels = loadingModels)
-                AppTextField(voice, { voice = it }, label = "Voice (optional, e.g. eve)")
+                custom != null -> {
+                    ModelPicker("${custom.name} speech model", custModel,
+                        { custModel = it; prefs.put("tts_custom_model", it) },
+                        custom.models, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    AppTextField(voice, { voice = it }, label = "Voice (optional, e.g. eve)")
+                }
+                else -> {
+                    ModelPicker("OpenCode speech model", ocModel,
+                        { ocModel = it; prefs.put("tts_oc_model", it) },
+                        ocModelsOfType("speech").map { it.id },
+                        onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    AppTextField(voice, { voice = it }, label = "Voice (optional, e.g. eve)")
+                }
             }
         }
         SectionCard("Text to speak") {
@@ -251,6 +307,7 @@ fun SttScreen(prefs: Prefs) {
     var provider by remember { mutableStateOf(prefs.get("stt_provider", "cloudflare")) }
     var cfModel by remember { mutableStateOf(prefs.get("stt_cf_model", CF_STT_MODELS[0])) }
     var ocModel by remember { mutableStateOf(prefs.get("stt_oc_model", "gpt-transcribe")) }
+    var custModel by remember { mutableStateOf(prefs.get("stt_custom_model", "")) }
     var audioUri by remember { mutableStateOf<Uri?>(null) }
     var fileLabel by remember { mutableStateOf("No audio selected") }
     var output by remember { mutableStateOf("") }
@@ -279,7 +336,13 @@ fun SttScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "cloudflare") {
+                val custom = customProviderFor(prefs, provider)
+                if (custom != null) {
+                    val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                    prefs.upsertCustomProvider(custom.copy(models = ids))
+                    status = "Loaded ${ids.size} models from ${custom.name}"
+                    LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                } else if (provider == "cloudflare") {
                     if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) {
                         status = "Enter Cloudflare Account ID + token in Settings first."; return@launch
                     }
@@ -300,7 +363,12 @@ fun SttScreen(prefs: Prefs) {
         if (uri == null) { status = "Choose an audio file first."; return }
         busy = true
         status = "Transcribing…"
-        val model = if (provider == "cloudflare") cfModel else ocModel
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            provider == "cloudflare" -> cfModel
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
+            else -> ocModel
+        }
         LogStore.log("Speech-to-text started: provider=$provider model=$model")
         scope.launch {
             try {
@@ -309,7 +377,11 @@ fun SttScreen(prefs: Prefs) {
                         ?: throw RuntimeException("Could not read the audio file.")
                     val mime = context.contentResolver.getType(uri) ?: "audio/mpeg"
                     val name = uri.lastPathSegment?.substringAfterLast('/') ?: "audio"
-                    if (provider == "cloudflare") {
+                    if (customProvider != null) {
+                        if (model.isBlank()) throw RuntimeException(
+                            "No model configured for ${customProvider.name}. Add model IDs in the Settings tab.")
+                        customTranscribe(customProvider, model, bytes, name, mime)
+                    } else if (provider == "cloudflare") {
                         if (prefs.cfAccount.isBlank() || prefs.cfToken.isBlank()) throw RuntimeException(
                             "Cloudflare Account ID/token missing — add them in the Settings tab.")
                         cfStt(prefs.cfAccount, prefs.cfToken, model, bytes, mime)
@@ -332,16 +404,20 @@ fun SttScreen(prefs: Prefs) {
     ScreenColumn("Speech to text", "Transcribes an audio file into text") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode"),
+                options = providerToggleOptions(
+                    prefs, listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode")),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("stt_provider", it) },
             )
-            if (provider == "cloudflare") {
-                ModelPicker("Cloudflare model", cfModel,
+            val custom = customProviderFor(prefs, provider)
+            when {
+                provider == "cloudflare" -> ModelPicker("Cloudflare model", cfModel,
                     { cfModel = it; prefs.put("stt_cf_model", it) },
                     CF_STT_MODELS, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-            } else {
-                ModelPicker("OpenCode transcription model", ocModel,
+                custom != null -> ModelPicker("${custom.name} transcription model", custModel,
+                    { custModel = it; prefs.put("stt_custom_model", it) },
+                    custom.models, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                else -> ModelPicker("OpenCode transcription model", ocModel,
                     { ocModel = it; prefs.put("stt_oc_model", it) },
                     ocModelsOfType("transcription").map { it.id },
                     onLoadModels = { loadModels() }, loadingModels = loadingModels)
@@ -386,6 +462,7 @@ fun VisionScreen(prefs: Prefs) {
     var ocModel by remember { mutableStateOf(prefs.get("vision_oc_model", "nemotron-3.5-super-vl-free")) }
     var nvModel by remember { mutableStateOf(prefs.get("vision_nv_model", NVIDIA_VISION_MODELS[0])) }
     var nvModels by remember { mutableStateOf(NVIDIA_VISION_MODELS) }
+    var custModel by remember { mutableStateOf(prefs.get("vision_custom_model", "")) }
     var prompt by remember { mutableStateOf("Describe this image.") }
     var imageUri by remember { mutableStateOf<Uri?>(null) }
     var fileLabel by remember { mutableStateOf("No image selected") }
@@ -411,7 +488,13 @@ fun VisionScreen(prefs: Prefs) {
         loadingModels = true
         scope.launch {
             try {
-                if (provider == "nvidia") {
+                val custom = customProviderFor(prefs, provider)
+                if (custom != null) {
+                    val ids = fetchCustomModels(custom.baseUrl, custom.apiKey, custom.protocol)
+                    prefs.upsertCustomProvider(custom.copy(models = ids))
+                    status = "Loaded ${ids.size} models from ${custom.name}"
+                    LogStore.log("Loaded ${ids.size} models from custom provider ${custom.name}")
+                } else if (provider == "nvidia") {
                     if (prefs.nvidiaKey.isBlank()) {
                         status = "Enter the NVIDIA key in Settings first."; return@launch
                     }
@@ -439,9 +522,11 @@ fun VisionScreen(prefs: Prefs) {
         if (uri == null) { status = "Choose an image first."; return }
         busy = true
         status = "Analyzing…"
-        val model = when (provider) {
-            "cloudflare" -> cfModel
-            "nvidia" -> nvModel
+        val customProvider = customProviderFor(prefs, provider)
+        val model = when {
+            provider == "cloudflare" -> cfModel
+            provider == "nvidia" -> nvModel
+            customProvider != null -> custModel.ifBlank { customProvider.models.firstOrNull().orEmpty() }
             else -> ocModel
         }
         LogStore.log("Vision analysis started: provider=$provider model=$model")
@@ -451,7 +536,12 @@ fun VisionScreen(prefs: Prefs) {
                     val bmp = decodeBitmapDownscaled(context, uri, if (provider == "cloudflare") 512 else 1024)
                     val jpeg = bitmapToBytes(bmp, android.graphics.Bitmap.CompressFormat.JPEG, 88)
                     bmp.recycle()
-                    if (provider == "nvidia") {
+                    if (customProvider != null) {
+                        if (model.isBlank()) throw RuntimeException(
+                            "No model configured for ${customProvider.name}. Add model IDs in the Settings tab.")
+                        customChat(customProvider, model, prompt.ifBlank { "Describe this image." },
+                            imageBytes = jpeg)
+                    } else if (provider == "nvidia") {
                         if (prefs.nvidiaKey.isBlank()) throw RuntimeException(
                             "NVIDIA API key missing — add it in the Settings tab.")
                         nvidiaChat(prefs.nvidiaKey, model, prompt.ifBlank { "Describe this image." },
@@ -482,18 +572,28 @@ fun VisionScreen(prefs: Prefs) {
     ScreenColumn("Vision", "Classifies or describes an image with a vision model") {
         SectionCard("Provider") {
             ProviderToggle(
-                options = listOf(
-                    "cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA"),
+                options = providerToggleOptions(
+                    prefs,
+                    listOf("cloudflare" to "Cloudflare", "opencode" to "OpenCode", "nvidia" to "NVIDIA")),
                 selected = provider,
                 onSelect = { provider = it; prefs.put("vision_provider", it) },
             )
-            when (provider) {
-                "cloudflare" -> ModelPicker("Cloudflare vision model", cfModel,
+            val custom = customProviderFor(prefs, provider)
+            when {
+                provider == "cloudflare" -> ModelPicker("Cloudflare vision model", cfModel,
                     { cfModel = it; prefs.put("vision_cf_model", it) },
                     CF_VISION_MODELS, onLoadModels = { loadModels() }, loadingModels = loadingModels)
-                "nvidia" -> ModelPicker("NVIDIA vision model", nvModel,
+                provider == "nvidia" -> ModelPicker("NVIDIA vision model", nvModel,
                     { nvModel = it; prefs.put("vision_nv_model", it) },
                     nvModels, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                custom != null -> {
+                    ModelPicker("${custom.name} model", custModel,
+                        { custModel = it; prefs.put("vision_custom_model", it) },
+                        custom.models, onLoadModels = { loadModels() }, loadingModels = loadingModels)
+                    if (custom.models.isEmpty()) {
+                        HintText("No models saved for this provider yet — add them in Settings or tap Load models.")
+                    }
+                }
                 else -> ModelPicker("OpenCode vision model", ocModel,
                     { ocModel = it; prefs.put("vision_oc_model", it) },
                     ocVisionIds(), onLoadModels = { loadModels() }, loadingModels = loadingModels)
