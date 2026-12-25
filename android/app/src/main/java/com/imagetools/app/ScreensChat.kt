@@ -6,6 +6,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -15,11 +16,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -222,7 +227,7 @@ fun ChatScreen(prefs: Prefs) {
             AppTextField(message, { message = it }, label = "Your message",
                 placeholder = "Ask anything…", singleLine = false, minLines = 3)
         }
-        PrimaryButton(if (busy) "Sending…" else "Send message", enabled = !busy) { send() }
+        PrimaryButton(if (busy) "Sending…" else "Send message", enabled = !busy, loading = busy) { send() }
         SectionCard("Assistant reply") {
             OutputTextBox(output)
             SecondaryButton("Copy reply", enabled = output.isNotBlank()) {
@@ -558,7 +563,7 @@ fun ToolsScreen(prefs: Prefs) {
                 }
             }
         }
-        PrimaryButton(if (busy) "Running…" else "Run model", enabled = !busy) { run() }
+        PrimaryButton(if (busy) "Running…" else "Run model", enabled = !busy, loading = busy) { run() }
         SectionCard("Output (JSON)") {
             OutputTextBox(output, mono = true)
             SecondaryButton("Copy output", enabled = output.isNotBlank()) {
@@ -667,13 +672,22 @@ fun JevScreen(prefs: Prefs) {
                 AppTextField(criteria, { criteria = it }, label = "Levels (lowest to highest, one per line)",
                     placeholder = "Can wait\nThis week\nToday", singleLine = false, minLines = 3)
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Switch(checked = includeRaw, onCheckedChange = { includeRaw = it })
-                Spacer(Modifier.weight(1f).fillMaxWidth())
-                Text("Include raw JSON", color = Palette.TextSecondary, fontSize = 14.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Include raw JSON", color = Palette.TextSecondary, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Switch(
+                    checked = includeRaw,
+                    onCheckedChange = { includeRaw = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Palette.AccentText,
+                        checkedTrackColor = Palette.Accent,
+                        uncheckedThumbColor = Palette.TextSecondary,
+                        uncheckedTrackColor = Palette.SurfaceInput,
+                        uncheckedBorderColor = Palette.Border,
+                    ),
+                )
             }
         }
-        PrimaryButton(if (busy) "Asking Jev…" else "Ask Jev", enabled = !busy) { ask() }
+        PrimaryButton(if (busy) "Asking Jev…" else "Ask Jev", enabled = !busy, loading = busy) { ask() }
         SectionCard("Answer") {
             OutputTextBox(output)
             SecondaryButton("Copy answer", enabled = output.isNotBlank()) {
@@ -777,7 +791,7 @@ fun SettingsScreen(prefs: Prefs) {
                         status = "Download complete, but the installer could not be opened. Check Logs."
                     }
                 } else {
-                    status = "Download complete. Allow \"Install unknown apps\" for Image Tools, come back and tap Install update."
+                    status = "Download complete. Allow \"Install unknown apps\" for Herculus, come back and tap Install update."
                     LogStore.log("Install permission not granted - opening the unknown-apps settings screen")
                     openInstallPermission()
                 }
@@ -855,9 +869,10 @@ fun SettingsScreen(prefs: Prefs) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, Palette.Border, RoundedCornerShape(14.dp))
-                        .padding(12.dp),
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Palette.SurfaceInput)
+                        .border(1.dp, Palette.Border, RoundedCornerShape(20.dp))
+                        .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -970,14 +985,15 @@ fun SettingsScreen(prefs: Prefs) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, Palette.Border, RoundedCornerShape(14.dp))
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Palette.SurfaceInput)
+                        .border(1.dp, Palette.Border, RoundedCornerShape(20.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
                     diagReport.trimEnd().lines().forEach { line ->
                         val color = when {
-                            line.startsWith("OK") -> Palette.TextSecondary
+                            line.startsWith("OK") -> Palette.Success
                             line.startsWith("FAIL") -> Palette.Danger
                             else -> Palette.TextMuted
                         }
@@ -996,7 +1012,22 @@ fun SettingsScreen(prefs: Prefs) {
                 is UpdateState.Downloading -> {
                     val total = if (state.total > 0L) state.total else state.release.apkSize
                     val pct = if (total > 0L) ((state.bytes * 100L) / total).coerceIn(0L, 100L) else 0L
+                    val fraction = if (total > 0L) (state.bytes.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
                     StatusText("Downloading ${state.release.tag}: ${formatBytes(state.bytes)}" + (if (total > 0L) " / ${formatBytes(total)} ($pct%)" else ""))
+                    if (total > 0L) {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)),
+                            color = Palette.Accent,
+                            trackColor = Palette.SurfaceInput,
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(999.dp)),
+                            color = Palette.Accent,
+                            trackColor = Palette.SurfaceInput,
+                        )
+                    }
                 }
                 is UpdateState.Ready -> {
                     StatusText("Downloaded ${state.release.tag} (${formatBytes(state.apk.length())}).")
@@ -1013,7 +1044,7 @@ fun SettingsScreen(prefs: Prefs) {
                             }
                         }
                     } else {
-                        HintText("Android requires permission to install updates from Image Tools. Allow \"Install unknown apps\", then return here.")
+                        HintText("Android requires permission to install updates from Herculus. Allow \"Install unknown apps\", then return here.")
                         SecondaryButton("Allow installs from this app") {
                             openInstallPermission()
                         }
@@ -1034,9 +1065,10 @@ fun SettingsScreen(prefs: Prefs) {
                 Modifier
                     .fillMaxWidth()
                     .height(300.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.dp, Palette.Border, RoundedCornerShape(16.dp))
-                    .padding(12.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Palette.SurfaceInput)
+                    .border(1.dp, Palette.Border, RoundedCornerShape(22.dp))
+                    .padding(14.dp)
             ) {
                 if (LogStore.lines.isEmpty()) {
                     Text("No log lines yet.", color = Palette.TextMuted, fontSize = 13.sp)
@@ -1071,7 +1103,19 @@ fun SettingsScreen(prefs: Prefs) {
         }
 
         SectionCard("About") {
-            Text("Image Tools $APP_VERSION", color = Palette.TextPrimary, fontSize = 15.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HerculusBrandMark(size = 42.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Herculus $APP_VERSION",
+                        color = Palette.TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text("AI Bubble Studio", color = Palette.AccentBright, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
             HintText("Extract text (image/PDF), generate images and video, chat, vision, speech and decision tools — powered by NVIDIA, Cloudflare Workers AI and the OpenCode inference API. Keys never leave this device.")
         }
         StatusText(status)

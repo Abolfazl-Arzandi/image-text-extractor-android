@@ -81,6 +81,6 @@ jobs:
             gh release upload "$TAG" ImageTools-Android.apk --clobber
           else
             gh release create "$TAG" ImageTools-Android.apk \
-              --title "Image Tools $TAG" \
+              --title "Herculus $TAG" \
               --generate-notes
           fi

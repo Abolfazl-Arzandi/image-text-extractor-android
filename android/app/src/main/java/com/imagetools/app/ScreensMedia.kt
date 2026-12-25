@@ -4,11 +4,8 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -145,7 +142,7 @@ fun VideoScreen(prefs: Prefs) {
             AppTextField(prompt, { prompt = it }, label = "Prompt",
                 placeholder = "A paper boat drifts down a rainy street", singleLine = false, minLines = 3)
         }
-        PrimaryButton(if (busy) "Generating…" else "Generate video", enabled = !busy) { generate() }
+        PrimaryButton(if (busy) "Generating…" else "Generate video", enabled = !busy, loading = busy) { generate() }
         SectionCard("Generated video") {
             StatusText(info)
             SecondaryButton("Save video", enabled = videoBytes != null) {
@@ -285,7 +282,7 @@ fun TtsScreen(prefs: Prefs) {
         SectionCard("Text to speak") {
             AppTextField(text, { text = it }, label = "Text", singleLine = false, minLines = 4)
         }
-        PrimaryButton(if (busy) "Generating…" else "Generate speech", enabled = !busy) { generate() }
+        PrimaryButton(if (busy) "Generating…" else "Generate speech", enabled = !busy, loading = busy) { generate() }
         SectionCard("Generated audio") {
             StatusText(info)
             SecondaryButton("Save audio", enabled = audioBytes != null) {
@@ -430,7 +427,7 @@ fun SttScreen(prefs: Prefs) {
             StatusText(fileLabel)
             HintText("MP3, WAV, M4A, OGG or FLAC. Short clips work best.")
         }
-        PrimaryButton(if (busy) "Transcribing…" else "Transcribe", enabled = !busy) { transcribe() }
+        PrimaryButton(if (busy) "Transcribing…" else "Transcribe", enabled = !busy, loading = busy) { transcribe() }
         SectionCard("Transcription") {
             OutputTextBox(output)
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -605,15 +602,14 @@ fun VisionScreen(prefs: Prefs) {
             }
             StatusText(fileLabel)
             preview?.let { bmp ->
-                Image(bmp.asImageBitmap(), contentDescription = "Selected image",
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp))
+                PreviewImageFrame(bmp.asImageBitmap(), contentDescription = "Selected image", maxHeight = 220.dp)
             }
             AppTextField(prompt, { prompt = it }, label = "Prompt")
             if (provider == "cloudflare") {
                 HintText("ResNet-50 ignores the prompt and returns labels with scores.")
             }
         }
-        PrimaryButton(if (busy) "Analyzing…" else "Analyze image", enabled = !busy) { analyze() }
+        PrimaryButton(if (busy) "Analyzing…" else "Analyze image", enabled = !busy, loading = busy) { analyze() }
         SectionCard("Result") {
             OutputTextBox(output)
         }

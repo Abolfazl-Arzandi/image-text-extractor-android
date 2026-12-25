@@ -4,14 +4,10 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -347,13 +343,12 @@ fun ExtractScreen(prefs: Prefs) {
             }
             StatusText(sourceLabel)
             preview?.let { bmp ->
-                Image(bmp.asImageBitmap(), contentDescription = "Selected image",
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp))
+                PreviewImageFrame(bmp.asImageBitmap(), contentDescription = "Selected image", maxHeight = 220.dp)
             }
             AppTextField(urlText, { urlText = it }, label = "Image link (optional)")
         }
 
-        PrimaryButton(if (busy) "Extracting…" else "Extract text", enabled = !busy) { runExtract() }
+        PrimaryButton(if (busy) "Extracting…" else "Extract text", enabled = !busy, loading = busy) { runExtract() }
 
         SectionCard("Extracted text") {
             OutputTextBox(output)
@@ -545,13 +540,12 @@ fun GenerateScreen(prefs: Prefs) {
             }
         }
 
-        PrimaryButton(if (busy) "Generating…" else "Generate image", enabled = !busy) { generate() }
+        PrimaryButton(if (busy) "Generating…" else "Generate image", enabled = !busy, loading = busy) { generate() }
 
         SectionCard("Generated image") {
             val bmp = resultBitmap
             if (bmp != null) {
-                Image(bmp.asImageBitmap(), contentDescription = "Generated image",
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp))
+                PreviewImageFrame(bmp.asImageBitmap(), contentDescription = "Generated image", maxHeight = 360.dp)
                 StatusText(resultInfo)
             } else {
                 OutputTextBox("The generated image will appear here")

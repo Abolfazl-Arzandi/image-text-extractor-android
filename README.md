@@ -1,6 +1,6 @@
 <div align="center">
 
-# Image Tools for Android
+# Herculus for Android
 
 **Text in. Images out.** — extract text from photos & PDFs, generate images and video, chat with any model, analyze images, convert speech both ways and more — from one sleek, black-and-white Android app.
 
@@ -20,9 +20,9 @@
 
 ## ✨ What is this?
 
-**Image Tools for Android** is a native **Kotlin + Jetpack Compose** app that puts a whole toolbox of AI utilities in one place. It talks directly to the AI provider **you** choose — **NVIDIA**, **Cloudflare Workers AI**, the **OpenCode inference API**, or **any custom OpenAI‑compatible / Anthropic‑compatible endpoint** you add yourself. No middleman server, no account on our side: your API keys never leave your phone.
+**Herculus for Android** is a native **Kotlin + Jetpack Compose** app that puts a whole toolbox of AI utilities in one place. It talks directly to the AI provider **you** choose — **NVIDIA**, **Cloudflare Workers AI**, the **OpenCode inference API**, or **any custom OpenAI‑compatible / Anthropic‑compatible endpoint** you add yourself. No middleman server, no account on our side: your API keys never leave your phone.
 
-The interface is a bold, minimal **black & white Material 3** design with generous padding, soft borders and bubbly icons; the only splash of color is the single green primary action button on each screen.
+The interface is a **modern, bubbly dark-glass Material 3** design with luminous tinted 3D icons, floating dock navigation, smooth spring-bounce controls, and mint-to-aqua accent buttons.
 
 ## 🧰 Toolbox
 
@@ -63,7 +63,7 @@ Base URLs are normalized automatically: spaces and trailing slashes are trimmed,
 
 1. Download the latest **[ImageTools-Android.apk](https://github.com/Abolfazl-Arzandi/image-text-extractor-android/releases/latest/download/ImageTools-Android.apk)** from the [Releases](https://github.com/Abolfazl-Arzandi/image-text-extractor-android/releases) page.
 2. Open the file on your phone and allow *Install unknown apps* for your browser or file manager when prompted.
-3. Launch **Image Tools**, open the **Settings** tab and paste your API keys (only the keys you plan to use).
+3. Launch **Herculus**, open the **Settings** tab and paste your API keys (only the keys you plan to use).
 4. Pick a section and start creating.
 
 > **Upgrading:** from **v1.2** onward every APK is signed with the same persistent release key, so a new version installs **right over the old copy** and keeps all keys and settings - no uninstall needed. The quickest way is **Settings → Check for update** (see below); you can also install any newer APK manually.
@@ -78,7 +78,7 @@ Base URLs are normalized automatically: spaces and trailing slashes are trimmed,
 - If you are already on the latest version, it simply says so and logs the check.
 - If a **newer version exists**, the matching `ImageTools-Android.apk` asset is **downloaded automatically** with live progress (bytes / total, percentage) into app-private cache.
 - When the download finishes, the system installer opens to update the app **in place** - settings and API keys are kept. The downloaded file is validated (non-empty, valid ZIP/APK header) and stale update files are cleaned up.
-- On the first in-app update Android asks you to allow **Install unknown apps** for Image Tools. Tap **Allow installs from this app**, flip the switch, return to the app and tap **Install vX.Y update**.
+- On the first in-app update Android asks you to allow **Install unknown apps** for Herculus. Tap **Allow installs from this app**, flip the switch, return to the app and tap **Install vX.Y update**.
 - Every step (check, version comparison, asset URL, download progress, installer launch, permission result, and the full error text on any failure) is written to **Settings → Logs**.
 
 ## 🩺 Built-in diagnostics & logging
@@ -175,7 +175,7 @@ Or simply open the `android/` folder in **Android Studio**.
 | NVIDIA key shows 403 in Diagnostics | NVIDIA's edge sometimes returns an HTML `403` for unusual requests; retry diagnostics after a few seconds. If the key works in **Load models**, the key is fine. |
 | Chat/other section returns nothing | Open **Settings → Logs**: every request is traced. Run **Diagnostics** and check the first `FAIL` line — it names the failing layer (network, DNS, TCP, TLS, HTTP or credentials). |
 | "App not installed" when updating | You are trying to update an older build (before v1.2) that was signed with a different throwaway key. Uninstall it once, install v1.2+, and later updates will install in place. |
-| "Install unknown apps" prompt during an update | Normal on Android 8+: allow it for Image Tools once, then return to the app and tap **Install update**. |
+| "Install unknown apps" prompt during an update | Normal on Android 8+: allow it for Herculus once, then return to the app and tap **Install update**. |
 | Update check fails | Run **Settings → Diagnostics** first; the full HTTP/exception text is in **Settings → Logs** and the status line. |
 
 ## 🗺️ Releases & versioning
@@ -191,6 +191,6 @@ Copyright © 2026 Abolfazl Arzandi.
 
 <div align="center">
 
-Made with ☕ and Kotlin. If Image Tools saves you time, consider giving the repo a ⭐.
+Made with ☕ and Kotlin. If Herculus saves you time, consider giving the repo a ⭐.
 
 </div>

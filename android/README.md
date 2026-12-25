@@ -1,13 +1,13 @@
-# Image Tools — Android
+# Herculus — Android
 
-Android (Kotlin + Jetpack Compose) version of the desktop Image Tools app:
+Android (Kotlin + Jetpack Compose) AI toolbox app (formerly Image Tools):
 extract text from images/PDFs, generate images and video, vision, chat,
 speech-to-text/text-to-speech, text tools and Jev decisions — with
 NVIDIA, Cloudflare Workers AI and the OpenCode inference API as switchable
 providers in every section.
 
-- Black & white Material 3 theme; green is used only for each screen's
-  primary action button.
+- Modern bubbly dark-glass Material 3 theme with tinted 3D icons, floating
+  bottom dock, spring-bounce controls, and mint-to-aqua accent CTAs.
 - API keys (NVIDIA, Cloudflare Account ID + token, OpenCode) are managed in
   the **Settings** tab and stored only on the device. Activity logs live
   there too.

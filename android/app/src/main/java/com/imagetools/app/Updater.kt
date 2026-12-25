@@ -220,7 +220,7 @@ fun installApk(context: Context, apk: File): Boolean {
         return false
     }
     if (!canInstallApks(context)) {
-        LogStore.log("Install permission not granted yet - allow \"Install unknown apps\" for Image Tools", "ERROR")
+        LogStore.log("Install permission not granted yet - allow \"Install unknown apps\" for Herculus", "ERROR")
         return false
     }
     return try {
