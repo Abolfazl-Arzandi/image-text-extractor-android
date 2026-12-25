@@ -15,7 +15,7 @@ fun versionCodeFor(name: String): Int {
     return part(0) * 10000 + part(1) * 100 + part(2)
 }
 
-val appVersionName = "1.2"
+val appVersionName = "1.3"
 
 // Persistent release signing key: every release signed with this key can be
 // installed as an in-place update (keeping keys and settings). CI provides the

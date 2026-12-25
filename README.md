@@ -108,8 +108,8 @@ Every push that touches `android/**` triggers **[Build Android APK](.github/work
 Pushing a version tag (`v*`) triggers **[Release APK](.github/workflows/release.yml)**, which builds the APK and publishes it automatically as `ImageTools-Android.apk` on a GitHub Release:
 
 ```bash
-git tag v1.2
-git push origin v1.2
+git tag v1.3
+git push origin v1.3
 ```
 
 **Stable signing:** both workflows decode the same keystore from GitHub Actions secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`) and run `./gradlew :app:assembleRelease`, then verify the signature with `apksigner`. Because every build shares one key, each new release is a normal in-place upgrade of the previous one.

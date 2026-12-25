@@ -1,6 +1,31 @@
 # Changelog
 
-All notable changes to **Image Tools for Android**.
+All notable changes to **Herculus for Android** (formerly Image Tools for Android).
+
+## [1.3] - 2026-12-25
+
+### Added
+
+- **Herculus redesign** - bubbly dark-glass Material 3 UI with luminous tinted
+  3D icons, floating dock navigation, spring-bounce controls, mint-to-aqua
+  accent buttons, a new 3D Herculus launcher icon, and the app renamed to
+  **Herculus**. All features (OCR, image/video generation, chat, vision,
+  speech, tools, Ask Jev, custom providers, diagnostics, in-app update check)
+  are unchanged.
+
+### Security
+
+- **API keys are excluded from Android backups** - `android:allowBackup="false"`,
+  `android:fullBackupContent="false"` and a new
+  `res/xml/data_extraction_rules.xml` keep app data out of Google cloud backup
+  and device-to-device transfer. Keys stay only in private storage on the
+  phone; a reinstall starts with empty settings instead of restoring keys from
+  a backup.
+- **Repository secret hygiene** - `.gitignore` now also blocks `.env*`,
+  `*config*.json`, `secrets*.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
+  `*.b64`, `google-services.json`, `.venv/` and IDE/build output. None of the
+  GitHub repositories, git history, Actions logs or release/CI APK artifacts
+  contain user API keys.
 
 ## [1.2] - 2026-12-20
 
@@ -22,20 +47,6 @@ All notable changes to **Image Tools for Android**.
   written to **Settings → Logs** and the status line.
 - **License** - the project is now licensed under the **MIT License**
   (`LICENSE`), reflected in the README.
-
-### Security
-
-- **API keys are excluded from Android backups** - `android:allowBackup="false"`,
-  `android:fullBackupContent="false"` and a new
-  `res/xml/data_extraction_rules.xml` keep app data out of Google cloud backup
-  and device-to-device transfer. Keys stay only in private storage on the
-  phone; a reinstall starts with empty settings instead of restoring keys from
-  a backup.
-- **Repository secret hygiene** - `.gitignore` now also blocks `.env*`,
-  `*config*.json`, `secrets*.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
-  `*.b64`, `google-services.json`, `.venv/` and IDE/build output. None of the
-  GitHub repositories, git history, Actions logs or release/CI APK artifacts
-  contain user API keys.
 
 ### Changed
 
