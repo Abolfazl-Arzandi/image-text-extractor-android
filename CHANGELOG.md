@@ -23,6 +23,20 @@ All notable changes to **Image Tools for Android**.
 - **License** - the project is now licensed under the **MIT License**
   (`LICENSE`), reflected in the README.
 
+### Security
+
+- **API keys are excluded from Android backups** - `android:allowBackup="false"`,
+  `android:fullBackupContent="false"` and a new
+  `res/xml/data_extraction_rules.xml` keep app data out of Google cloud backup
+  and device-to-device transfer. Keys stay only in private storage on the
+  phone; a reinstall starts with empty settings instead of restoring keys from
+  a backup.
+- **Repository secret hygiene** - `.gitignore` now also blocks `.env*`,
+  `*config*.json`, `secrets*.json`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
+  `*.b64`, `google-services.json`, `.venv/` and IDE/build output. None of the
+  GitHub repositories, git history, Actions logs or release/CI APK artifacts
+  contain user API keys.
+
 ### Changed
 
 - **Stable release signing** - CI (`android.yml` and `release.yml`) now builds

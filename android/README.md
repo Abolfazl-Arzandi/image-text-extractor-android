@@ -9,8 +9,11 @@ providers in every section.
 - Modern bubbly dark-glass Material 3 theme with tinted 3D icons, floating
   bottom dock, spring-bounce controls, and mint-to-aqua accent CTAs.
 - API keys (NVIDIA, Cloudflare Account ID + token, OpenCode) are managed in
-  the **Settings** tab and stored only on the device. Activity logs live
-  there too.
+  the **Settings** tab and stored only in the app's private `SharedPreferences`.
+  Android cloud backup and device-to-device transfer are disabled
+  (`allowBackup="false"` + `res/xml/data_extraction_rules.xml`), so keys are
+  never uploaded to a backup and never restored onto another device. Activity
+  logs live in Settings too and never contain keys or auth headers.
 - Each section keeps its own provider and model selection, so switching
   providers never overwrites another provider's settings.
 - **Custom providers**: add any OpenAI-compatible or Anthropic-compatible

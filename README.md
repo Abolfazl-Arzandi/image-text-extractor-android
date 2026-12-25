@@ -93,9 +93,11 @@ No more silent failures:
 ## 🔐 Privacy
 
 - API keys and custom-provider settings are stored **only on your device** in private app storage (`SharedPreferences`).
+- **Android cloud backup and device-to-device transfer are disabled** for the app (`allowBackup="false"` plus `data_extraction_rules.xml`), so saved keys are never copied into a Google backup or restored onto another device. A reinstall starts with empty settings.
 - Requests go **directly** from your phone to the provider you selected — there is no backend owned by this project.
-- The only network endpoints contacted are the ones needed for the features you use (plus the provider diagnostics you trigger yourself).
+- The only network endpoints contacted are the ones needed for the features you use (plus the provider diagnostics you trigger yourself, and the GitHub Releases API when you tap **Check for update**).
 - Logs never include API keys or authorization headers.
+- **No API keys are stored in this repository** or embedded in the APK. Local config files (`config*.json`, `.env*`), keystores and `keystore.properties` are git-ignored — see [`.gitignore`](.gitignore).
 
 ## 🛠️ Build from source
 

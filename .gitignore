@@ -4,8 +4,22 @@ cloudflare_config.json
 opencode_config.json
 settings.json
 app.log
+.env
+.env.*
+*.env
+*config.json
+*_config.json
+config*.json
+secrets*.json
+secret*.json
+google-services.json
 
-# Signing material - keystore and passwords stay local / in GitHub Secrets
+# Keys, certificates and encoded secrets
+*.pem
+*.key
+*.p12
+*.pfx
+*.b64
 signing/
 *.jks
 *.keystore
@@ -20,14 +34,20 @@ run.bat
 # Python caches
 __pycache__/
 *.pyc
+.venv/
 
 # Android / Gradle build outputs
 android/**/build/
 android/.gradle/
+android/.kotlin/
 android/local.properties
+android/captures/
 *.apk
 *.aab
+*.hprof
 
-# OS noise
+# IDE / OS noise
+.idea/
+*.iml
 .DS_Store
 Thumbs.db
